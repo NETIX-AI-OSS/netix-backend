@@ -51,15 +51,23 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - name: Audit the full locked tree, including dev tools
         id: audit
-        continue-on-error: true
-        run: uv audit --frozen --preview-features audit-command --output-format sarif > uv-audit.sarif
+        run: |
+          audit_status=0
+          uv audit --frozen --preview-features audit-command --output-format sarif > uv-audit.sarif || audit_status=$?
+          echo "status=$audit_status" >> "$GITHUB_OUTPUT"
+
+          # Exit 1 means the scan completed and found vulnerabilities.
+          if { [ "$audit_status" -eq 0 ] || [ "$audit_status" -eq 1 ]; } && [ -s uv-audit.sarif ]; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload to code scanning
-        # hashFiles guard: uv exits 2 on a malformed lockfile and leaves an empty
-        # SARIF behind, which upload-sarif would then reject.
         uses: github/codeql-action/upload-sarif@v4
-        if: hashFiles('uv-audit.sarif') != ''
+        if: steps.audit.outputs.upload == 'true'
         with:
           sarif_file: uv-audit.sarif
           category: uv-audit-dev
-      - name: Fail on findings
-        run: uv audit --frozen --preview-features audit-command
+      - name: Enforce audit result
+        if: ${{ !cancelled() && steps.audit.outputs.status != '' }}
+        env:
+          AUDIT_STATUS: ${{ steps.audit.outputs.status }}
+        run: exit "$AUDIT_STATUS"
