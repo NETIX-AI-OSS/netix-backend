@@ -2,6 +2,11 @@
 requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+constraint-dependencies = [
+    "semver>=3.1.3",  # CVE-2026-140095 / GHSA-3qgw-g8j9-rcg4: transitive via requirements-detector (prospector)
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["netix_backend", "prospector_profile_netix"]
 
@@ -68,7 +73,6 @@ dev = [
     "ruff>=0.13.0",
     "prospector>=1.13.0",
     "pylint>=4.0.9",
-    "pip-audit>=2.7.0",
     "drf-spectacular>=0.27.2",
     "adrf>=0.1.9",
     "openpyxl>=3.1.5,<4",
