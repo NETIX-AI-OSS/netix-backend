@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   ci:
@@ -17,6 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v7
         with:
+          version: '0.13.13'
           enable-cache: true
       - uses: actions/setup-python@v6
         with:
@@ -27,8 +29,48 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy netix_backend --config-file pyproject.toml
       - run: uv run prospector --without-tool pylint --max-line-length 120
-      - name: pip-audit
+      - name: Audit runtime dependencies
+        # uv audit reads uv.lock directly, so no uv sync or venv is needed.
+        # --no-dev keeps this to the shipped tree, matching the pip-audit step
+        # it replaces; the full tree including dev tools is audited by the
+        # audit-dev job below.
+        run: uv audit --frozen --no-dev --preview-features audit-command
+
+  # Public repository, so code scanning needs no licence: the SARIF lands in
+  # the Security tab for free. Dev tooling is where these advisories actually
+  # appear (the transitive semver behind prospector), and the old pip-audit
+  # step exported --no-dev requirements, so it could never see them.
+  audit-dev:
+    runs-on: build-only
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.13.13'
+      - name: Audit the full locked tree, including dev tools
+        id: audit
         run: |
-          # envoy-pyauth is our own git-tag dep: unhashed and not on PyPI, so exclude it from the audit export.
-          uv export --locked --no-dev --no-emit-project --no-emit-package envoy-pyauth --output-file requirements-audit.txt
-          uv run pip-audit --disable-pip --no-deps --requirement requirements-audit.txt
+          audit_status=0
+          uv audit --frozen --preview-features audit-command --output-format sarif > uv-audit.sarif || audit_status=$?
+          echo "status=$audit_status" >> "$GITHUB_OUTPUT"
+
+          # Exit 1 means the scan completed and found vulnerabilities.
+          if { [ "$audit_status" -eq 0 ] || [ "$audit_status" -eq 1 ]; } && [ -s uv-audit.sarif ]; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload to code scanning
+        uses: github/codeql-action/upload-sarif@v4
+        if: steps.audit.outputs.upload == 'true'
+        with:
+          sarif_file: uv-audit.sarif
+          category: uv-audit-dev
+      - name: Enforce audit result
+        if: ${{ !cancelled() && steps.audit.outputs.status != '' }}
+        env:
+          AUDIT_STATUS: ${{ steps.audit.outputs.status }}
+        run: exit "$AUDIT_STATUS"
