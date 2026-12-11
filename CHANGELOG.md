@@ -4,12 +4,13 @@
 
 ### Fixed
 
-- **`LifespanWrapper` / `wrap()` refuse websocket scopes.** Every NETIX service behind them is HTTP-only, but
+- **`LifespanWrapper` refuses websocket scopes.** Every NETIX service behind it is HTTP-only, but
   websocket scopes were forwarded to Django's `ASGIHandler`, which raises
   `ValueError: Django can only handle ASGI/HTTP connections, not websocket.` A research scanner probing
   `/socket.io/`, `/ws`, `/websocket` and friends on 2026-11-26 minted one GlitchTip issue per path
   (LICENSE-SERVER-3..7, REDIRECT-SERVICE-U/V/10/11/12). The wrapper now answers `websocket.connect` with
-  `websocket.close` code 1008 (policy violation), which the server sends to the client as HTTP 403.
+  `websocket.close` code 1008 (policy violation), which the server sends to the client as HTTP 403. `wrap()`
+  still forwards websockets untouched, because tag-service serves Channels websockets through it.
 
 ### Added
 

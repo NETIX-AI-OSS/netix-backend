@@ -63,11 +63,12 @@ async def test_django_never_sees_the_lifespan_scope(form):
     assert app.calls == []
 
 
-@pytest.mark.parametrize("form", [wrap, LifespanWrapper])
-async def test_http_scopes_are_forwarded_untouched(form):
+@pytest.mark.parametrize(("form", "scope_type"), [(wrap, "http"), (wrap, "websocket"), (LifespanWrapper, "http")])
+async def test_served_scopes_are_forwarded_untouched(form, scope_type):
+    """wrap() stays websocket-transparent: tag-service routes its Channels websockets through it."""
     app = RecordingApp()
     channel = Channel([])
-    scope = {"type": "http", "path": "/gateways/"}
+    scope = {"type": scope_type, "path": "/gateways/"}
     await form(app)(scope, channel.receive, channel.send)
     assert app.calls == [(scope, channel.receive, channel.send)]
     assert channel.sent == [{"type": "http.response.start", "status": 200}]
@@ -80,13 +81,12 @@ async def test_serve_lifespan_can_be_driven_directly():
     assert channel.sent == [{"type": "lifespan.startup.complete"}, {"type": "lifespan.shutdown.complete"}]
 
 
-@pytest.mark.parametrize("form", [wrap, LifespanWrapper])
 @pytest.mark.parametrize("path", ["/socket.io/", "/-/socket.io/", "/ws", "/ws/", "/websocket"])
-async def test_websocket_upgrades_are_refused_before_django(form, path):
+async def test_websocket_upgrades_are_refused_before_django(path):
     """The 2026-11-26 scanner probe: Django's ValueError on each path minted one GlitchTip issue per URL."""
     app = RecordingApp()
     channel = Channel([{"type": "websocket.connect"}])
-    await form(app)({"type": "websocket", "path": path}, channel.receive, channel.send)
+    await LifespanWrapper(app)({"type": "websocket", "path": path}, channel.receive, channel.send)
     assert app.calls == []
     assert channel.sent == [{"type": "websocket.close", "code": 1008}]
 

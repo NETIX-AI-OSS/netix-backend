@@ -53,11 +53,7 @@ DB_READONLY_SIGNATURES: tuple[str, ...] = ("in a read-only transaction",)
 # `fingerprint_db_statement_timeouts` when the timeout is short enough to be purely an infra circuit-breaker.
 DB_STATEMENT_TIMEOUT_SIGNATURES: tuple[str, ...] = ("canceling statement due to statement timeout",)
 
-# asgiref#526: a client that disconnects before a response exists makes Django's ASGI handler send
-# request_finished, whose sync receivers hit an already-quit CurrentThreadExecutor. Harmless per request, but it
-# arrives twice -- DjangoIntegration's capture and uvicorn's "Exception in ASGI application" log -- and fragments by
-# view and logger. Matched on message text because the logger is not stable. drop_asgi_executor_teardown discards it;
-# fingerprint_asgi_executor_teardown remains for a service that wants a genuinely broken executor kept visible.
+# asgiref#526 client-disconnect race, matched on text because the logger varies by view and capture path.
 ASGI_EXECUTOR_TEARDOWN_SIGNATURES: tuple[str, ...] = ("CurrentThreadExecutor already quit or is broken",)
 
 # The same hang-up seen from the sync view thread: Django closed the spooled body while the view was still reading it.

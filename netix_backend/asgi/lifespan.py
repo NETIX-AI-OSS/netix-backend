@@ -1,4 +1,4 @@
-"""Answer the ASGI lifespan protocol and refuse websockets outside Django, so neither scope reaches ASGIHandler."""
+"""Answer the ASGI lifespan protocol outside Django; LifespanWrapper also refuses websockets before ASGIHandler."""
 
 from __future__ import annotations
 
@@ -29,21 +29,18 @@ async def reject_websocket(receive: Receive, send: Send) -> None:
 
 
 def wrap(app: ASGIApp) -> ASGIApp:
-    """Return an ASGI app that handles lifespan, refuses websockets, and forwards http scopes untouched."""
+    """Return an ASGI app that handles lifespan and forwards every other scope, websockets included, untouched."""
 
     async def application(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
             await serve_lifespan(receive, send)
-            return
-        if scope["type"] == "websocket":
-            await reject_websocket(receive, send)
             return
         await app(scope, receive, send)
 
     return application
 
 
-# The call form eight repos already spell as LifespanWrapper(app); identical semantics to wrap().
+# The HTTP-only form eight repos spell as LifespanWrapper(app): wrap() plus websocket refusal.
 class LifespanWrapper:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
