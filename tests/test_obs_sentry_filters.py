@@ -9,12 +9,14 @@ from types import SimpleNamespace
 import pytest
 
 from netix_backend.observability.sentry_filters import (
+    ASGI_CLOSED_BODY_MODULE,
     ASGI_EXECUTOR_TEARDOWN_SIGNATURES,
     DB_CONNECT_SIGNATURES,
     DB_READONLY_SIGNATURES,
     DB_STATEMENT_TIMEOUT_SIGNATURES,
     IGNORED_TELEMETRY_LOGGERS,
     chain,
+    drop_asgi_executor_teardown,
     drop_cancelled_errors,
     drop_client_errors,
     drop_matching_signatures,
@@ -27,6 +29,7 @@ from netix_backend.observability.sentry_filters import (
     fingerprint_matching_signatures,
     group_log_events_by_template,
     hint_exception,
+    is_asgi_closed_body_read,
 )
 
 
@@ -445,3 +448,69 @@ class TestAsgiExecutorTeardownFingerprint:
 
     def test_signature_matches_asgiref_wording(self):
         assert ASGI_EXECUTOR_TEARDOWN_SIGNATURES == (EXECUTOR_MESSAGE,)
+
+
+CLOSED_BODY_MESSAGE = "I/O operation on closed file."
+DJANGO_BODY_FRAME = {
+    "filename": "django/http/request.py",
+    "abs_path": "/home/appuser/code/.venv/lib/python3.14/site-packages/django/http/request.py",
+    "function": "body",
+}
+
+
+def closed_body_event(*frames) -> dict:
+    """The UPDATE-SERVICE-1J shape: DRF request.data -> Django request.body -> ValueError on the closed spool."""
+    value = {"type": "ValueError", "value": CLOSED_BODY_MESSAGE, "stacktrace": {"frames": list(frames)}}
+    return {"exception": {"values": [value]}}
+
+
+class TestDropAsgiExecutorTeardown:
+    """The asgiref#526 hang-up race is upstream noise; fingerprinting it still opened a fresh issue per release."""
+
+    def test_djangointegration_exception_event_is_dropped(self):
+        exc_info = _executor_exc_info()
+        event = {"transaction": "/api/v1/assets/", **serialized(("RuntimeError", EXECUTOR_MESSAGE))}
+        assert drop_asgi_executor_teardown(event, {"exc_info": exc_info}) is None
+
+    def test_uvicorn_log_event_is_dropped_ahead_of_the_template_grouper(self):
+        before_send = chain(drop_cancelled_errors, drop_asgi_executor_teardown, group_log_events_by_template)
+        exc_info = _executor_exc_info()
+        record = logging.LogRecord(
+            "uvicorn.error", logging.ERROR, __file__, 1, "Exception in ASGI application\n", (), exc_info
+        )
+        event = {"logger": "uvicorn.error", **serialized(("RuntimeError", EXECUTOR_MESSAGE))}
+        assert before_send(event, {"exc_info": exc_info, "log_record": record}) is None
+
+    def test_closed_request_body_from_django_is_dropped(self):
+        event = closed_body_event({"filename": "rest_framework/request.py"}, DJANGO_BODY_FRAME)
+        assert drop_asgi_executor_teardown(event) is None
+
+    def test_closed_request_body_matches_on_a_windows_style_path(self):
+        frame = {"abs_path": "C:\\venv\\Lib\\site-packages\\django\\http\\request.py"}
+        assert is_asgi_closed_body_read(closed_body_event(frame))
+
+    def test_closed_request_body_matches_on_the_hint_traceback(self):
+        code = compile("raise ValueError('I/O operation on closed file.')", "/venv/django/http/request.py", "exec")
+        try:
+            exec(code)  # pylint: disable=exec-used
+        except ValueError as exc:
+            hint = {"exc_info": (ValueError, exc, exc.__traceback__)}
+        assert drop_asgi_executor_teardown(serialized(("ValueError", CLOSED_BODY_MESSAGE)), hint) is None
+
+    def test_closed_file_elsewhere_is_a_real_bug_and_is_kept(self):
+        event = closed_body_event({"filename": "service/exports.py", "abs_path": "/app/service/exports.py"})
+        assert drop_asgi_executor_teardown(event) is event
+
+    def test_malformed_frames_are_skipped(self):
+        assert is_asgi_closed_body_read(closed_body_event("not-a-frame", DJANGO_BODY_FRAME))
+
+    def test_closed_file_with_no_frames_is_kept(self):
+        event = serialized(("ValueError", CLOSED_BODY_MESSAGE))
+        assert drop_asgi_executor_teardown(event) is event
+
+    def test_an_unrelated_runtime_error_is_kept(self):
+        event = serialized(("RuntimeError", "dictionary changed size during iteration"))
+        assert drop_asgi_executor_teardown(event) is event
+
+    def test_closed_body_module_is_django_request(self):
+        assert ASGI_CLOSED_BODY_MODULE == "django/http/request.py"

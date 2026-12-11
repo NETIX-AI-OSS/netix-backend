@@ -1,6 +1,32 @@
 # Changelog
 
-## v1.7.1: unreleased
+## v1.8.0: unreleased
+
+### Fixed
+
+- **`LifespanWrapper` / `wrap()` refuse websocket scopes.** Every NETIX service behind them is HTTP-only, but
+  websocket scopes were forwarded to Django's `ASGIHandler`, which raises
+  `ValueError: Django can only handle ASGI/HTTP connections, not websocket.` A research scanner probing
+  `/socket.io/`, `/ws`, `/websocket` and friends on 2026-11-26 minted one GlitchTip issue per path
+  (LICENSE-SERVER-3..7, REDIRECT-SERVICE-U/V/10/11/12). The wrapper now answers `websocket.connect` with
+  `websocket.close` code 1008 (policy violation), which the server sends to the client as HTTP 403.
+
+### Added
+
+- **`drop_asgi_executor_teardown`**: drops the asgiref#526 client-disconnect race instead of fingerprinting it.
+  Fingerprinting still opened a fresh consolidated issue on each release (ML-ENGINE-8C, UPDATE-SERVICE-2I). It
+  also drops the same hang-up seen from the sync view thread: `ValueError: I/O operation on closed file.` raised
+  from `django/http/request.py` while the view reads a body the disconnect already closed (UPDATE-SERVICE-1J). The
+  closed-file text only matches with a `django/http/request.py` frame, so the same error elsewhere still reports.
+  `fingerprint_asgi_executor_teardown` is unchanged for services that want a broken executor kept visible.
+
+### Consumer follow-ups
+
+- Bump the `netix-backend` pin to v1.8.0 in `license-server`, `redirect-service`, `ml-engine` and `update-service`
+  (the websocket fix needs no code change), and swap `fingerprint_asgi_executor_teardown` for
+  `drop_asgi_executor_teardown` in the `ml-engine` and `update-service` `before_send` chains.
+
+## v1.7.1: 2026-10-27
 
 ### Fixed
 

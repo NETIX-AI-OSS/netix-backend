@@ -24,6 +24,7 @@ from netix_backend.observability.sentry_filters import (
     DB_STATEMENT_TIMEOUT_SIGNATURES,
     IGNORED_TELEMETRY_LOGGERS,
     chain,
+    drop_asgi_executor_teardown,
     drop_cancelled_errors,
     drop_client_errors,
     drop_matching_signatures,
@@ -36,6 +37,7 @@ from netix_backend.observability.sentry_filters import (
     fingerprint_matching_signatures,
     group_log_events_by_template,
     hint_exception,
+    is_asgi_closed_body_read,
 )
 
 __all__ = (
@@ -55,6 +57,7 @@ __all__ = (
     "ContextFormatter",
     "chain",
     "configure",
+    "drop_asgi_executor_teardown",
     "drop_cancelled_errors",
     "drop_client_errors",
     "drop_matching_signatures",
@@ -67,6 +70,7 @@ __all__ = (
     "fingerprint_matching_signatures",
     "group_log_events_by_template",
     "hint_exception",
+    "is_asgi_closed_body_read",
     "is_configured",
     "is_interactive_shell",
     "log_context",

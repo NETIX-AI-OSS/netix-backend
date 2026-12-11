@@ -1,4 +1,4 @@
-"""Answer the ASGI lifespan protocol outside Django, so no lifespan scope ever reaches ASGIHandler."""
+"""Answer the ASGI lifespan protocol and refuse websockets outside Django, so neither scope reaches ASGIHandler."""
 
 from __future__ import annotations
 
@@ -17,12 +17,26 @@ async def serve_lifespan(receive: Receive, send: Send) -> None:
             return
 
 
+# RFC 6455 "policy violation": these services are HTTP-only, and scanners probe /ws, /socket.io/ and friends.
+WEBSOCKET_REJECT_CODE = 1008
+
+
+async def reject_websocket(receive: Receive, send: Send) -> None:
+    """Refuse the upgrade during the handshake; the server answers the client with HTTP 403."""
+    message = await receive()
+    if message["type"] == "websocket.connect":
+        await send({"type": "websocket.close", "code": WEBSOCKET_REJECT_CODE})
+
+
 def wrap(app: ASGIApp) -> ASGIApp:
-    """Return an ASGI app that handles lifespan itself and forwards every other scope untouched."""
+    """Return an ASGI app that handles lifespan, refuses websockets, and forwards http scopes untouched."""
 
     async def application(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
             await serve_lifespan(receive, send)
+            return
+        if scope["type"] == "websocket":
+            await reject_websocket(receive, send)
             return
         await app(scope, receive, send)
 
@@ -38,7 +52,10 @@ class LifespanWrapper:
         if scope["type"] == "lifespan":
             await serve_lifespan(receive, send)
             return
+        if scope["type"] == "websocket":
+            await reject_websocket(receive, send)
+            return
         await self.app(scope, receive, send)
 
 
-__all__ = ("LifespanWrapper", "serve_lifespan", "wrap")
+__all__ = ("WEBSOCKET_REJECT_CODE", "LifespanWrapper", "reject_websocket", "serve_lifespan", "wrap")
