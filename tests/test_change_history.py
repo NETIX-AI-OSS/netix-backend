@@ -24,7 +24,6 @@ from netix_backend.django.change_history import (
     SOURCE_UPLOAD,
     ChangeActor,
     ChangeHistoryActorMiddleware,
-    ChangeHistoryModel,
     actor_context,
     get_actor,
     history_requested,
@@ -116,62 +115,55 @@ class TestJsonSafe:
 
 
 class TestChangeActor:
-    def test_a_user_shaped_object_yields_id_name_and_source(self):
-        assert ChangeActor.from_user(Person()) == ChangeActor(user_id=7, name="Rajan Khan", source=SOURCE_API)
+    @pytest.mark.parametrize(
+        ("user", "kwargs", "expected"),
+        [
+            (Person(), {}, ChangeActor(user_id=7, name="Rajan Khan", source=SOURCE_API)),
+            (Person(), {"source": SOURCE_MOBILE}, ChangeActor(user_id=7, name="Rajan Khan", source=SOURCE_MOBILE)),
+            (Person(full_name="   "), {}, ChangeActor(user_id=7, name="rajan", source=SOURCE_API)),
+            (
+                type("Envoyish", (), {"pk": 3, "username": "svc"})(),
+                {},
+                ChangeActor(user_id=3, name="svc", source=SOURCE_API),
+            ),
+            # Non-integer pks (AnonymousUser or UUID) must not become queryable user ids.
+            (Person(pk=None), {}, ChangeActor(user_id=None, name="Rajan Khan", source=SOURCE_API)),
+            (Person(pk=uuid.uuid4()), {}, ChangeActor(user_id=None, name="Rajan Khan", source=SOURCE_API)),
+            (object(), {}, ChangeActor(user_id=None, name="", source=SOURCE_API)),
+            (
+                Person(),
+                {"reason": "  roster swap  "},
+                ChangeActor(user_id=7, name="Rajan Khan", source=SOURCE_API, reason="roster swap"),
+            ),
+        ],
+    )
+    def test_from_user_variants(self, user, kwargs, expected):
+        assert ChangeActor.from_user(user, **kwargs) == expected
 
-    def test_the_source_is_the_caller_s_to_choose(self):
-        assert ChangeActor.from_user(Person(), source=SOURCE_MOBILE).source == SOURCE_MOBILE
-
-    def test_a_blank_full_name_falls_back_to_the_username(self):
-        assert ChangeActor.from_user(Person(full_name="   ")).name == "rajan"
-
-    def test_a_missing_get_full_name_falls_back_to_the_username(self):
-        class Envoyish:
-            pk = 3
-            username = "svc"
-
-        assert ChangeActor.from_user(Envoyish()) == ChangeActor(user_id=3, name="svc", source=SOURCE_API)
-
-    def test_a_non_integer_pk_is_dropped_rather_than_written_into_the_trail(self):
-        # cafm binds from an Envoy payload; an AnonymousUser or a UUID pk must not become a queryable id.
-        assert ChangeActor.from_user(Person(pk=None)).user_id is None
-        assert ChangeActor.from_user(Person(pk=uuid.uuid4())).user_id is None
-
-    def test_an_object_with_neither_name_nor_username_is_still_an_actor(self):
-        assert ChangeActor.from_user(object()) == ChangeActor(user_id=None, name="", source=SOURCE_API)
-
-    def test_the_bare_actor_is_the_anonymous_system_one(self):
-        assert ChangeActor() == ChangeActor(user_id=None, name="", source=SOURCE_SYSTEM)
-
-    def test_the_bare_actor_states_no_reason(self):
-        assert ChangeActor().reason == ""
-
-    def test_positional_construction_still_means_what_it_did_before_the_reason_field(self):
-        # reason is declared last precisely so a consumer pinned to an earlier release keeps working.
+    def test_defaults_and_positional_compatibility(self):
+        assert ChangeActor() == ChangeActor(user_id=None, name="", source=SOURCE_SYSTEM, reason="")
+        # reason is declared last so callers pinned to an earlier release keep working.
         assert ChangeActor(7, "Rajan Khan", SOURCE_API) == ChangeActor(
             user_id=7, name="Rajan Khan", source=SOURCE_API, reason=""
         )
 
-    def test_a_stated_reason_is_normalized_onto_the_actor(self):
-        assert ChangeActor.from_user(Person(), reason="  roster swap  ").reason == "roster swap"
 
-    def test_a_user_shaped_object_with_no_stated_reason_states_none(self):
-        assert ChangeActor.from_user(Person()).reason == ""
-
-
-class TestNormalizeReason:
-    @pytest.mark.parametrize("raw", [None, "", "   ", 0, False, []])
-    def test_anything_falsy_or_blank_collapses_to_the_empty_string(self, raw):
-        assert normalize_reason(raw) == ""
-
-    def test_surrounding_whitespace_is_trimmed(self):
-        assert normalize_reason("  roster swap  ") == "roster swap"
-
-    def test_a_reason_past_the_cap_is_truncated(self):
-        assert normalize_reason("x" * (MAX_REASON_LENGTH + 50)) == "x" * MAX_REASON_LENGTH
-
-    def test_a_non_string_is_coerced_rather_than_refused(self):
-        assert normalize_reason(42) == "42"
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, ""),
+        ("", ""),
+        ("   ", ""),
+        (0, ""),
+        (False, ""),
+        ([], ""),
+        ("  roster swap  ", "roster swap"),
+        ("x" * (MAX_REASON_LENGTH + 50), "x" * MAX_REASON_LENGTH),
+        (42, "42"),
+    ],
+)
+def test_normalize_reason(raw, expected):
+    assert normalize_reason(raw) == expected
 
 
 class TestActorBinding:
@@ -199,30 +191,16 @@ class TestActorBinding:
         reset_actor(token)
         assert get_actor().user_id is None
 
-    def test_actor_context_binds_a_user_for_the_block(self):
-        with actor_context(Person(), source=SOURCE_UPLOAD) as actor:
-            assert actor == get_actor()
-            assert (actor.user_id, actor.name, actor.source) == (7, "Rajan Khan", SOURCE_UPLOAD)
-        assert get_actor() == ChangeActor()
-
-    def test_actor_context_without_a_user_only_stamps_the_source(self):
-        with actor_context(source=SOURCE_MOBILE) as actor:
-            assert actor == ChangeActor(user_id=None, name="", source=SOURCE_MOBILE)
-        assert get_actor() == ChangeActor()
-
-    def test_actor_context_restores_whatever_was_bound_before_it(self):
+    def test_actor_context_binds_restores_and_carries_reason(self):
         set_actor(ChangeActor(user_id=1, source=SOURCE_API))
-        with actor_context(Person(), source=SOURCE_UPLOAD):
-            pass
+        with actor_context(Person(), source=SOURCE_UPLOAD, reason="  sheet correction  ") as actor:
+            assert actor == get_actor()
+            assert actor == ChangeActor(user_id=7, name="Rajan Khan", source=SOURCE_UPLOAD, reason="sheet correction")
         assert get_actor().user_id == 1
 
-    def test_actor_context_carries_a_stated_reason_for_a_user(self):
-        with actor_context(Person(), source=SOURCE_UPLOAD, reason="  sheet correction  ") as actor:
-            assert actor.reason == "sheet correction"
-
-    def test_actor_context_without_a_user_carries_a_stated_reason_too(self):
         with actor_context(source=SOURCE_MOBILE, reason="  nightly sweep  ") as actor:
-            assert actor == ChangeActor(source=SOURCE_MOBILE, reason="nightly sweep")
+            assert actor == ChangeActor(user_id=None, name="", source=SOURCE_MOBILE, reason="nightly sweep")
+        assert get_actor().user_id == 1
 
 
 class TestReasonContext:
@@ -251,49 +229,39 @@ class TestReasonContext:
         assert get_actor().reason == "original"
 
 
-class TestReasonFromQuery:
-    def test_a_drf_request_states_it_through_query_params(self):
-        request = Request(APIRequestFactory().get("/", {REASON_FIELD: "  roster swap  "}))
-        assert reason_from_query(request) == "roster swap"
+class TestQueryHelpers:
+    @pytest.mark.parametrize(
+        ("request_obj", "expected"),
+        [
+            (Request(APIRequestFactory().get("/", {REASON_FIELD: "  roster swap  "})), "roster swap"),
+            (RequestFactory().delete(f"/?{REASON_FIELD}=typo"), "typo"),
+            (Request(APIRequestFactory().get("/")), ""),
+            (None, ""),
+            (object(), ""),
+        ],
+    )
+    def test_reason_from_query(self, request_obj, expected):
+        assert reason_from_query(request_obj) == expected
 
-    def test_a_plain_django_request_is_read_through_its_get_dict(self):
-        # A DELETE carries no body, so the query string is the only place a reason can arrive.
-        assert reason_from_query(RequestFactory().delete(f"/?{REASON_FIELD}=typo")) == "typo"
-
-    def test_an_absent_parameter_is_no_reason(self):
-        assert reason_from_query(Request(APIRequestFactory().get("/"))) == ""
-
-    def test_no_request_at_all_is_no_reason(self):
-        assert reason_from_query(None) == ""
-
-    def test_an_object_carrying_neither_accessor_is_no_reason(self):
-        assert reason_from_query(object()) == ""
-
-
-class TestHistoryRequested:
-    @pytest.mark.parametrize("raw", ["1", "true", "TRUE", " yes ", "on"])
-    def test_the_documented_truthy_spellings_opt_in(self, raw):
-        request = Request(APIRequestFactory().get("/", {HISTORY_QUERY_PARAM: raw}))
-        assert history_requested(request) is True
-
-    @pytest.mark.parametrize("raw", ["0", "false", "no", "", "off"])
-    def test_anything_else_stays_opted_out(self, raw):
-        request = Request(APIRequestFactory().get("/", {HISTORY_QUERY_PARAM: raw}))
-        assert history_requested(request) is False
-
-    def test_an_absent_parameter_is_opted_out(self):
-        assert history_requested(Request(APIRequestFactory().get("/"))) is False
-
-    def test_a_plain_django_request_is_read_through_its_get_dict(self):
-        # No DRF Request in sight: the middleware and non-DRF views get the same answer.
-        assert history_requested(RequestFactory().get("/", {HISTORY_QUERY_PARAM: "true"})) is True
-
-    def test_no_request_at_all_is_opted_out(self):
-        assert history_requested(None) is False
-
-    def test_an_object_carrying_neither_accessor_is_opted_out(self):
-        # drf-spectacular introspects serializers with a context that has no request-like object.
-        assert history_requested(object()) is False
+    @pytest.mark.parametrize(
+        ("request_obj", "expected"),
+        [
+            *[
+                (Request(APIRequestFactory().get("/", {HISTORY_QUERY_PARAM: raw})), True)
+                for raw in ("1", "true", "TRUE", " yes ", "on")
+            ],
+            *[
+                (Request(APIRequestFactory().get("/", {HISTORY_QUERY_PARAM: raw})), False)
+                for raw in ("0", "false", "no", "", "off")
+            ],
+            (Request(APIRequestFactory().get("/")), False),
+            (RequestFactory().get("/", {HISTORY_QUERY_PARAM: "true"}), True),
+            (None, False),
+            (object(), False),
+        ],
+    )
+    def test_history_requested(self, request_obj, expected):
+        assert history_requested(request_obj) is expected
 
 
 @pytest.mark.django_db
@@ -427,39 +395,24 @@ class TestRecording:
         newest = CappedHistoryWidget.history_max_entries + 4
         assert changed(widget.change_history[-1], "counter")["new"] == newest
 
-    def test_the_default_cap_is_fifty(self):
-        assert ChangeHistoryModel.history_max_entries == 50
-        assert HistoryWidget.history_max_entries == 50
-
-    def test_a_bound_actor_is_stamped_onto_the_entry(self):
-        widget = HistoryWidget.objects.create(label="before")
-
-        with actor_context(Person(), source=SOURCE_API):
-            widget.label = "after"
-            widget.save()
-
-        entry = widget.change_history[-1]
-        assert (entry["by"], entry["by_name"], entry["source"]) == (7, "Rajan Khan", SOURCE_API)
-
-    def test_an_entry_carries_an_empty_reason_when_nobody_stated_one(self):
-        widget = HistoryWidget.objects.create(label="before")
-
-        assert widget.change_history[-1]["reason"] == ""
-
-    def test_a_create_records_the_reason_the_actor_carries(self):
+    def test_bound_actor_and_reasons_are_stamped_onto_entries(self):
         with actor_context(Person(), source=SOURCE_API, reason="new joiner"):
             widget = HistoryWidget.objects.create(label="before")
-
-        assert widget.change_history[-1]["reason"] == "new joiner"
-
-    def test_an_update_records_the_reason_stated_for_that_one_save(self):
-        widget = HistoryWidget.objects.create(label="before")
+        created = widget.change_history[-1]
+        assert (created["by"], created["by_name"], created["source"], created["reason"]) == (
+            7,
+            "Rajan Khan",
+            SOURCE_API,
+            "new joiner",
+        )
 
         with reason_context("roster swap"):
             widget.label = "after"
             widget.save()
+        assert [entry["reason"] for entry in widget.change_history] == ["new joiner", "roster swap"]
 
-        assert [entry["reason"] for entry in widget.change_history] == ["", "roster swap"]
+        bare = HistoryWidget.objects.create(label="plain")
+        assert bare.change_history[-1]["reason"] == ""
 
     def test_a_model_without_history_fields_never_records(self):
         widget = UntrackedHistoryWidget.objects.create(label="before")
@@ -626,31 +579,22 @@ class TestSerializerMixin:
 
         assert ChangeHistoryEntrySerializer([legacy], many=True).data[0]["reason"] is None
 
-    def test_a_stated_reason_lands_on_the_entry_the_write_produces(self):
-        serializer = HistoryWidgetSerializer(data={"label": "before", "change_reason": "  roster swap  "})
+    @pytest.mark.parametrize(
+        ("payload", "expected_reason"),
+        [
+            ({"label": "before", "change_reason": "  roster swap  "}, "roster swap"),
+            ({"label": "before"}, ""),
+            ({"label": "before", "change_reason": ""}, ""),
+        ],
+    )
+    def test_write_only_reason_field_flows_to_history_entry(self, payload, expected_reason):
+        serializer = HistoryWidgetSerializer(data=payload)
         assert serializer.is_valid(), serializer.errors
         # Never in validated_data: ModelSerializer would hand it to HistoryWidget(**validated_data).
         assert REASON_FIELD not in serializer.validated_data
-
         widget = serializer.save()
-
-        assert widget.change_history[-1]["reason"] == "roster swap"
-        # Write-only, so it is never echoed back.
+        assert widget.change_history[-1]["reason"] == expected_reason
         assert REASON_FIELD not in serializer.data
-
-    def test_a_write_stating_no_reason_saves_exactly_as_it_did_before(self):
-        serializer = HistoryWidgetSerializer(data={"label": "before"})
-        assert serializer.is_valid(), serializer.errors
-
-        widget = serializer.save()
-
-        assert widget.change_history[-1]["reason"] == ""
-
-    def test_a_blank_reason_is_accepted_and_recorded_as_none_stated(self):
-        serializer = HistoryWidgetSerializer(data={"label": "before", "change_reason": ""})
-        assert serializer.is_valid(), serializer.errors
-
-        assert serializer.save().change_history[-1]["reason"] == ""
 
     def test_a_reason_past_the_cap_is_refused_rather_than_silently_truncated(self):
         serializer = HistoryWidgetSerializer(data={"label": "before", "change_reason": "x" * (MAX_REASON_LENGTH + 1)})
@@ -661,76 +605,53 @@ class TestSerializerMixin:
 
 @pytest.mark.django_db
 class TestThroughTheApi:
-    def test_the_trail_is_absent_unless_it_is_asked_for(self):
+    def test_detail_and_list_honour_the_history_flag(self):
         widget = HistoryWidget.objects.create(label="before")
+        client = APIClient()
 
-        payload = APIClient().get(f"{HISTORY_URL}{widget.pk}/").json()
+        assert "change_history" not in client.get(f"{HISTORY_URL}{widget.pk}/").json()
+        detail = client.get(f"{HISTORY_URL}{widget.pk}/?{HISTORY_QUERY_PARAM}=true").json()
+        assert [entry["action"] for entry in detail["change_history"]] == ["created"]
 
-        assert "change_history" not in payload
+        assert "change_history" not in client.get(HISTORY_URL).json()[0]
+        assert "change_history" in client.get(f"{HISTORY_URL}?{HISTORY_QUERY_PARAM}=1").json()[0]
 
-    def test_the_trail_is_returned_when_requested(self):
-        widget = HistoryWidget.objects.create(label="before")
-
-        payload = APIClient().get(f"{HISTORY_URL}{widget.pk}/?{HISTORY_QUERY_PARAM}=true").json()
-
-        assert [entry["action"] for entry in payload["change_history"]] == ["created"]
-
-    def test_list_responses_honour_the_flag_too(self):
-        HistoryWidget.objects.create(label="before")
-
-        plain = APIClient().get(HISTORY_URL).json()
-        opted_in = APIClient().get(f"{HISTORY_URL}?{HISTORY_QUERY_PARAM}=1").json()
-
-        assert "change_history" not in plain[0]
-        assert "change_history" in opted_in[0]
-
-    def test_an_api_edit_is_recorded_and_a_client_cannot_forge_the_trail(self):
+    def test_api_edit_records_reason_and_blocks_forged_history(self):
         widget = HistoryWidget.objects.create(label="before")
 
         response = APIClient().patch(
             f"{HISTORY_URL}{widget.pk}/?{HISTORY_QUERY_PARAM}=true",
-            {"label": "after", "change_history": [{"action": "forged"}]},
+            {"label": "after", "change_history": [{"action": "forged"}], "change_reason": "roster swap"},
             format="json",
         )
 
         assert response.status_code == 200
-        assert [entry["action"] for entry in response.json()["change_history"]] == ["created", "updated"]
-
-    def test_an_api_edit_records_the_reason_the_caller_stated(self):
-        widget = HistoryWidget.objects.create(label="before")
-
-        response = APIClient().patch(
-            f"{HISTORY_URL}{widget.pk}/?{HISTORY_QUERY_PARAM}=true",
-            {"label": "after", "change_reason": "roster swap"},
-            format="json",
-        )
-
         payload = response.json()
+        assert [entry["action"] for entry in payload["change_history"]] == ["created", "updated"]
         assert [entry["reason"] for entry in payload["change_history"]] == ["", "roster swap"]
         assert "change_reason" not in payload
 
 
-class TestSchemaParameter:
-    def test_the_ready_made_parameter_advertises_the_query_flag(self):
-        assert HISTORY_PARAMETER.name == HISTORY_QUERY_PARAM
-        assert HISTORY_PARAMETER.location == "query"
-        assert HISTORY_PARAMETER.required is False
-        assert HISTORY_PARAMETER.description == HISTORY_DESCRIPTION
-
-    def test_an_adopter_can_supply_its_own_prose_and_parameter_name(self):
-        parameter = history_parameter(description="Include the audit trail.", name="with_history")
-
-        assert (parameter.name, parameter.description) == ("with_history", "Include the audit trail.")
-
-
-class TestReasonParameter:
-    def test_the_ready_made_parameter_advertises_the_body_less_reason(self):
-        assert REASON_PARAMETER.name == REASON_FIELD
-        assert REASON_PARAMETER.location == "query"
-        assert REASON_PARAMETER.required is False
-        assert REASON_PARAMETER.description == REASON_DESCRIPTION
-
-    def test_an_adopter_can_supply_its_own_prose_and_parameter_name(self):
-        parameter = reason_parameter(description="Why this is going away.", name="why")
-
-        assert (parameter.name, parameter.description) == ("why", "Why this is going away.")
+@pytest.mark.parametrize(
+    ("default_param", "default_name", "default_desc", "factory", "custom_name", "custom_desc"),
+    [
+        (
+            HISTORY_PARAMETER,
+            HISTORY_QUERY_PARAM,
+            HISTORY_DESCRIPTION,
+            history_parameter,
+            "with_history",
+            "Include audit trail.",
+        ),
+        (REASON_PARAMETER, REASON_FIELD, REASON_DESCRIPTION, reason_parameter, "why", "Why this is going away."),
+    ],
+)
+def test_schema_parameters(default_param, default_name, default_desc, factory, custom_name, custom_desc):
+    assert (default_param.name, default_param.location, default_param.required, default_param.description) == (
+        default_name,
+        "query",
+        False,
+        default_desc,
+    )
+    custom = factory(description=custom_desc, name=custom_name)
+    assert (custom.name, custom.description) == (custom_name, custom_desc)

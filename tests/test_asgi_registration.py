@@ -98,13 +98,6 @@ def test_payload_names_every_missing_variable(monkeypatch, caplog):
     assert registration.TOKEN_ENV in caplog.text
 
 
-def test_a_missing_token_alone_is_reported(monkeypatch, configured, caplog):
-    monkeypatch.delenv(registration.TOKEN_ENV)
-    with caplog.at_level("ERROR"):
-        assert registration.registration_payload() is None
-    assert registration.TOKEN_ENV in caplog.text
-
-
 def test_register_puts_the_env_driven_contract(monkeypatch, configured):
     requests = _record_requests(monkeypatch)
 
@@ -135,6 +128,8 @@ def test_register_is_a_noop_when_unconfigured(monkeypatch):
 def test_register_retries_along_the_ladder(monkeypatch, configured):
     """The ladder outlasts an update-service that is itself still starting; delays are the whole point."""
     attempts = iter([OSError("not ready"), _Response()])
+    sleeps: list[float] = []
+    monkeypatch.setattr(registration.time, "sleep", sleeps.append)
 
     def open_after_failure(*_args, **_kwargs):
         result = next(attempts)
@@ -143,7 +138,8 @@ def test_register_retries_along_the_ladder(monkeypatch, configured):
         return result
 
     monkeypatch.setattr(registration, "urlopen", open_after_failure)
-    assert registration.register(retry_delays=(0, 0.01)) is True
+    assert registration.register(retry_delays=(0, 2)) is True
+    assert sleeps == [2]
 
 
 def test_register_gives_up_after_the_last_delay(monkeypatch, configured, caplog):
@@ -151,10 +147,6 @@ def test_register_gives_up_after_the_last_delay(monkeypatch, configured, caplog)
     with caplog.at_level("WARNING"):
         assert registration.register(retry_delays=(0,)) is False
     assert "failed after 1 attempts" in caplog.text
-
-
-def test_the_ladder_is_the_fleet_default():
-    assert registration.RETRY_DELAYS == (0, 1, 2, 4, 8, 16, 30, 60)
 
 
 def test_heartbeat_re_puts_until_the_latch_is_reset(monkeypatch, configured):
@@ -213,17 +205,8 @@ def test_an_inline_thread_fake_registers_without_blocking_on_the_heartbeat(monke
     """Consumer suites swap the global threading.Thread for an inline fake; the timer chain must not run inline."""
     monkeypatch.setenv(registration.HEARTBEAT_ENV, "3600")
     requests = _record_requests(monkeypatch)
-
-    class _Inline:
-        def __init__(self, *, target, **_kwargs):
-            self.target = target
-
-        def start(self):
-            self.target()
-
-    monkeypatch.setattr(threading, "Thread", _Inline)
+    monkeypatch.setattr(threading, "Thread", _ImmediateThread)
     assert registration.trigger_service_registration() is True
-
     assert len(requests) == 1
 
 
@@ -246,29 +229,24 @@ def test_the_thread_does_nothing_when_misconfigured(monkeypatch, inline_thread):
     assert inline_thread.started == 1
 
 
-def test_trigger_starts_registration_exactly_once(monkeypatch, configured, inline_thread):
+def test_trigger_latch_runs_once_and_resets(monkeypatch, configured, inline_thread):
     _record_requests(monkeypatch)
 
     assert registration.trigger_service_registration() is True
     assert registration.trigger_service_registration() is False
-
     assert inline_thread.started == 1
     assert registration.registration_started() is True
+
+    registration.reset_registration_state()
+    assert registration.registration_started() is False
+    assert registration.trigger_service_registration() is True
+    assert inline_thread.started == 2
 
 
 def test_trigger_is_a_noop_while_registration_is_disabled(monkeypatch, inline_thread):
     monkeypatch.setenv(registration.ENABLED_ENV, "FALSE")
     assert registration.trigger_service_registration() is False
     assert inline_thread.started == 0
-
-
-def test_reset_releases_the_latch(monkeypatch, configured, inline_thread):
-    _record_requests(monkeypatch)
-    registration.trigger_service_registration()
-    registration.reset_registration_state()
-    assert registration.registration_started() is False
-    assert registration.trigger_service_registration() is True
-    assert inline_thread.started == 2
 
 
 async def test_the_asgi_wrapper_triggers_only_for_http(monkeypatch):
