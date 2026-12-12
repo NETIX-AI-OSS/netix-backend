@@ -134,17 +134,14 @@ class TestConfigureInstallsIt:
 class TestNoSyncIsland:
     """The 2026-08-23 and 2026-10-15 wedges both needed a sync-only middleware above an async chain."""
 
-    def test_async_handler_marks_the_instance_a_coroutine_function(self) -> None:
-        async def get_response(request: Any) -> HttpResponse:
+    @pytest.mark.parametrize("is_async", [True, False])
+    def test_middleware_matches_handler_mode(self, is_async: bool) -> None:
+        async def async_handler(request: Any) -> HttpResponse:
             return HttpResponse()
 
-        middleware = AsyncDjangoMiddleware(get_response)
-        assert inspect.iscoroutinefunction(middleware) is True
-        assert inspect.iscoroutinefunction(middleware.process_view) is False
-
-    def test_sync_handler_keeps_the_sync_path(self) -> None:
-        middleware = AsyncDjangoMiddleware(lambda request: HttpResponse())
-        assert inspect.iscoroutinefunction(middleware) is False
+        handler: Any = async_handler if is_async else (lambda request: HttpResponse())
+        middleware = AsyncDjangoMiddleware(handler)
+        assert inspect.iscoroutinefunction(middleware) is is_async
         assert inspect.iscoroutinefunction(middleware.process_view) is False
 
     def test_asgi_chain_builds_no_async_to_sync_bridge(self, traced: InMemorySpanExporter, bridges: list[str]) -> None:
@@ -251,25 +248,14 @@ class TestHangUp:
             _DjangoMiddleware, "_otel_request_hook", lambda span, request: threading.Event().wait(SYNC_PHASE_SECONDS)
         )
 
-    def test_worker_keeps_serving(self) -> None:
+    def test_hang_up_cancels_view_closes_span_and_keeps_worker_serving(self, traced: InMemorySpanExporter) -> None:
+        """A mid-request hang-up cancels the view, keeps the loop unblocked, closes the span as 499, and serves next."""
         result = self.hang_up_then_retry()
         assert result["hung_up_statuses"] == []
         assert result["retry_statuses"] == [200]
-
-    def test_cancellation_reaches_the_view(self) -> None:
-        """Under the island the hang-up was swallowed and the abandoned view ran to its end on a thread."""
-        result = self.hang_up_then_retry()
         assert otel_urls.cancelled == ["/slow/"]
         assert result["released_after"] < otel_urls.SLOW_SECONDS
-
-    def test_event_loop_never_blocks_on_the_abandoned_request(self) -> None:
-        """asgiref < 3.12 joined the island's thread from the loop; nothing here may hold the loop that long."""
-        result = self.hang_up_then_retry()
         assert result["worst_gap"] < otel_urls.SLOW_SECONDS / 2
-
-    def test_cancelled_span_ends_as_client_closed(self, traced: InMemorySpanExporter) -> None:
-        """Upstream never closes it: the span is lost and the active-request gauge climbs on every hang-up."""
-        self.hang_up_then_retry()
         spans = spans_by_path(traced)
         assert status_of(spans["/slow/"]) == CLIENT_CLOSED_REQUEST
         assert status_of(spans["/fast/"]) == 200

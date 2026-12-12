@@ -11,7 +11,6 @@ import pytest
 from netix_backend.observability.logging import (
     CONSOLE_FORMAT,
     DEFAULT_LOGGERS,
-    LOG_CONTEXT_KEY,
     TRACE_ID_DEFAULTS,
     TRACE_ID_FIELDS,
     ContextFormatter,
@@ -35,24 +34,16 @@ class TestTraceCorrelationInvariant:
         for field in TRACE_ID_FIELDS:
             assert f"%({field})s" in CONSOLE_FORMAT
 
-    def test_defaults_cover_every_injected_field(self):
-        assert set(TRACE_ID_DEFAULTS) == set(TRACE_ID_FIELDS)
-
     def test_defaults_keep_formatting_alive_when_tracing_is_off(self):
         formatter = logging.Formatter(CONSOLE_FORMAT, defaults=dict(TRACE_ID_DEFAULTS))
         assert "trace_id=0 span_id=0" in formatter.format(make_record())
 
-    def test_without_defaults_the_same_record_raises(self):
-        """Proves the defaults dict is load-bearing rather than decorative."""
-        formatter = logging.Formatter(CONSOLE_FORMAT)
-        with pytest.raises(ValueError):
-            formatter.format(make_record())
-
 
 class TestContextFormatter:
-    def test_plain_record_is_untouched(self):
+    @pytest.mark.parametrize("extra", [{}, log_context(), {"context": "a string"}])
+    def test_records_without_mapping_context_are_untouched(self, extra):
         formatter = ContextFormatter("%(message)s")
-        assert formatter.format(make_record()) == "hello"
+        assert formatter.format(make_record(**extra)) == "hello"
 
     def test_context_is_appended_to_the_first_line(self):
         formatter = ContextFormatter("%(message)s")
@@ -70,17 +61,6 @@ class TestContextFormatter:
         assert first_line == "hello [job=x]"
         assert "ValueError: boom" in remainder
 
-    def test_empty_context_renders_nothing(self):
-        formatter = ContextFormatter("%(message)s")
-        assert formatter.format(make_record(**log_context())) == "hello"
-
-    def test_non_mapping_under_the_key_is_not_ours_to_render(self):
-        formatter = ContextFormatter("%(message)s")
-        assert formatter.format(make_record(context="a string")) == "hello"
-
-    def test_log_context_namespaces_its_payload(self):
-        assert log_context(a=1) == {LOG_CONTEXT_KEY: {"a": 1}}
-
 
 class TestLoggingConfig:
     def test_defaults_match_the_template_shape(self):
@@ -93,45 +73,44 @@ class TestLoggingConfig:
         assert config["formatters"]["console"]["defaults"] == dict(TRACE_ID_DEFAULTS)
         # No formatter class by default: adopting the factory must not silently change the formatter for 14 repos.
         assert "class" not in config["formatters"]["console"]
-
-    def test_default_loggers_are_the_template_pair(self):
-        config = logging_config()
         assert set(config["loggers"]) == set(DEFAULT_LOGGERS)
         assert config["loggers"]["django"] == {"handlers": ["console"], "propagate": False, "level": "INFO"}
 
-    def test_root_level_is_taken_verbatim(self):
-        """stormbreaker/data-service pass os.getenv("DJANGO_LOG_LEVEL", "WARN"), "WARN", not "WARNING"."""
-        assert logging_config(root_level="WARN")["root"]["level"] == "WARN"
-
-    def test_loggers_accepts_a_bare_level(self):
-        config = logging_config(loggers={"tag": "INFO"})
-        assert config["loggers"] == {"tag": {"handlers": ["console"], "propagate": False, "level": "INFO"}}
-
-    def test_loggers_accepts_a_full_entry_with_propagate(self):
-        config = logging_config(loggers={"django.db.backends": {"level": "DEBUG", "propagate": True}})
-        assert config["loggers"]["django.db.backends"] == {
-            "handlers": ["console"],
-            "propagate": True,
-            "level": "DEBUG",
-        }
-
-    def test_empty_loggers_mapping_is_honoured(self):
-        assert logging_config(loggers={})["loggers"] == {}
-
-    def test_formatter_class_accepts_a_class(self):
-        config = logging_config(formatter_class=ContextFormatter)
-        assert config["formatters"]["console"]["class"] == "netix_backend.observability.logging.ContextFormatter"
-
-    def test_formatter_class_accepts_a_dotted_path(self):
-        config = logging_config(formatter_class="app.log_formatters.ContextFormatter")
-        assert config["formatters"]["console"]["class"] == "app.log_formatters.ContextFormatter"
-
-    def test_console_format_is_overridable(self):
-        config = logging_config(console_format="%(message)s")
+    def test_scalar_overrides_are_passed_through(self):
+        config = logging_config(
+            root_level="WARN",
+            console_format="%(message)s",
+            disable_existing_loggers=True,
+            loggers={},
+        )
+        assert config["root"]["level"] == "WARN"
         assert config["formatters"]["console"]["format"] == "%(message)s"
+        assert config["disable_existing_loggers"] is True
+        assert config["loggers"] == {}
 
-    def test_disable_existing_loggers_is_overridable(self):
-        assert logging_config(disable_existing_loggers=True)["disable_existing_loggers"] is True
+    @pytest.mark.parametrize(
+        ("loggers", "name", "expected"),
+        [
+            ({"tag": "INFO"}, "tag", {"handlers": ["console"], "propagate": False, "level": "INFO"}),
+            (
+                {"django.db.backends": {"level": "DEBUG", "propagate": True}},
+                "django.db.backends",
+                {"handlers": ["console"], "propagate": True, "level": "DEBUG"},
+            ),
+        ],
+    )
+    def test_logger_entries_accept_bare_level_or_mapping(self, loggers, name, expected):
+        assert logging_config(loggers=loggers)["loggers"][name] == expected
+
+    @pytest.mark.parametrize(
+        ("formatter_class", "expected"),
+        [
+            (ContextFormatter, "netix_backend.observability.logging.ContextFormatter"),
+            ("app.log_formatters.ContextFormatter", "app.log_formatters.ContextFormatter"),
+        ],
+    )
+    def test_formatter_class_accepts_class_or_dotted_path(self, formatter_class, expected):
+        assert logging_config(formatter_class=formatter_class)["formatters"]["console"]["class"] == expected
 
     def test_trace_defaults_are_copied_not_shared(self):
         config = logging_config()

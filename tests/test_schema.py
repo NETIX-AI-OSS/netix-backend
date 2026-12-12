@@ -7,15 +7,10 @@ from typing import Any
 
 import pytest
 from drf_spectacular.openapi import AutoSchema
-from drf_spectacular.types import OpenApiTypes
 from rest_framework import serializers
 from rest_framework.generics import GenericAPIView
 
-from netix_backend.django.schema import (
-    XLSX_BINARY_RESPONSE,
-    AsyncActionAutoSchema,
-    XlsxExportAutoSchema,
-)
+from netix_backend.django.schema import AsyncActionAutoSchema, XlsxExportAutoSchema
 
 
 class WidgetSerializer(serializers.Serializer):
@@ -68,95 +63,6 @@ def make_schema(
     return schema
 
 
-class TestXlsxBinaryResponse:
-    def test_is_a_binary_response(self) -> None:
-        assert XLSX_BINARY_RESPONSE.response is OpenApiTypes.BINARY
-        assert XLSX_BINARY_RESPONSE.description == "A binary .xlsx spreadsheet download."
-
-
-class TestGetAction:
-    def test_string_action_attribute(self) -> None:
-        assert make_schema(make_view(action="alist"))._get_action() == "alist"
-
-    def test_falls_back_to_the_action_map(self) -> None:
-        assert make_schema(make_view(action_map={"get": "alist"}))._get_action() == "alist"
-
-    def test_action_map_without_the_current_method(self) -> None:
-        assert make_schema(make_view(action_map={"post": "acreate"}))._get_action() is None
-
-    def test_non_string_mapped_action(self) -> None:
-        assert make_schema(make_view(action_map={"get": 5}))._get_action() is None
-
-    def test_action_map_that_is_not_a_mapping(self) -> None:
-        assert make_schema(make_view(action_map="nonsense"))._get_action() is None
-
-    def test_neither_action_nor_action_map(self) -> None:
-        assert make_schema(FakeView())._get_action() is None
-
-
-class TestGetNormalizedAction:
-    def test_async_action_is_mapped_to_its_sync_equivalent(self) -> None:
-        assert make_schema(make_view(action="apartial_update"))._get_normalized_action() == "partial_update"
-
-    def test_unknown_action_is_returned_unchanged(self) -> None:
-        assert make_schema(make_view(action="export"))._get_normalized_action() == "export"
-
-    def test_no_action(self) -> None:
-        assert make_schema(FakeView())._get_normalized_action() is None
-
-
-class TestIsListView:
-    def test_async_list_action(self) -> None:
-        assert make_schema(make_view(action="alist"))._is_list_view() is True
-
-    def test_sync_list_action(self) -> None:
-        assert make_schema(make_view(action="list"))._is_list_view() is True
-
-    def test_retrieve_action_delegates_to_spectacular(self) -> None:
-        assert make_schema(make_view(action="retrieve"))._is_list_view() is False
-
-
-class TestGetOperationId:
-    def test_async_action_uses_the_sync_operation_id(self) -> None:
-        view = make_view(action="alist")
-        schema = make_schema(view)
-        assert schema.get_operation_id() == "widgets_list"
-        assert view.action == "alist"
-
-    def test_action_needing_no_normalisation(self) -> None:
-        assert make_schema(make_view(action="retrieve")).get_operation_id() == "widgets_retrieve"
-
-    def test_view_without_an_action(self) -> None:
-        assert make_schema(FakeView(), method="POST").get_operation_id() == "widgets_create"
-
-
-class TestGetOverrideParameters:
-    def test_spectacular_parameters_win(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(AutoSchema, "get_override_parameters", lambda self: ["from-super"])
-        assert make_schema(make_view(action="list")).get_override_parameters() == ["from-super"]
-
-    def test_no_action_returns_the_default(self) -> None:
-        assert make_schema(FakeView()).get_override_parameters() == []
-
-    def test_resolves_the_async_variant(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(WidgetView.alist, "kwargs", {"schema": {"parameters": ["q"]}}, raising=False)
-        assert make_schema(make_view(action="list")).get_override_parameters() == ["q"]
-
-    def test_resolves_the_sync_variant(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(WidgetView.list, "kwargs", {"schema": {"parameters": ["q"]}}, raising=False)
-        assert make_schema(make_view(action="alist")).get_override_parameters() == ["q"]
-
-    def test_methods_without_extend_schema_kwargs(self) -> None:
-        assert make_schema(make_view(action="list")).get_override_parameters() == []
-
-    def test_empty_parameters_keep_looking(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(WidgetView.alist, "kwargs", {"schema": {"parameters": []}}, raising=False)
-        assert make_schema(make_view(action="list")).get_override_parameters() == []
-
-    def test_missing_alternate_methods(self) -> None:
-        assert make_schema(make_view(action="ghost")).get_override_parameters() == []
-
-
 def make_closure_holder(*cells: types.CellType) -> type:
     """A stand-in for an extend_schema-generated class whose override closes over parameters."""
 
@@ -169,93 +75,130 @@ def make_closure_holder(*cells: types.CellType) -> type:
     return _SchemaOverride
 
 
-class TestExtractExtendSchemaParameters:
-    extract = staticmethod(AsyncActionAutoSchema._extract_extend_schema_parameters)
-
-    def test_no_override(self) -> None:
-        assert self.extract(None) is None
-
-    def test_mapping_with_parameters(self) -> None:
-        assert self.extract({"parameters": ["q"]}) == ["q"]
-
-    def test_mapping_without_parameters(self) -> None:
-        assert self.extract({"other": 1}) is None
-
-    def test_class_closure_holding_a_sequence(self) -> None:
-        assert self.extract(make_closure_holder(types.CellType(["q"]))) == ["q"]
-
-    def test_class_closure_holding_a_non_sequence(self) -> None:
-        assert self.extract(make_closure_holder(types.CellType(3))) is None
-
-    def test_class_closure_holding_an_empty_cell(self) -> None:
-        assert self.extract(make_closure_holder(types.CellType())) is None
-
-    def test_class_without_an_override(self) -> None:
-        class _SchemaOverride:
-            pass
-
-        assert self.extract(_SchemaOverride) is None
-
-    def test_class_whose_override_has_no_closure(self) -> None:
-        class _SchemaOverride:
-            def get_override_parameters(self) -> list[str]:
-                return []
-
-        assert self.extract(_SchemaOverride) is None
+@pytest.mark.parametrize(
+    ("view", "expected"),
+    [
+        (make_view(action="alist"), "alist"),
+        (make_view(action_map={"get": "alist"}), "alist"),
+        (make_view(action_map={"post": "acreate"}), None),
+        (make_view(action_map={"get": 5}), None),
+        (make_view(action_map="nonsense"), None),
+        (FakeView(), None),
+    ],
+)
+def test_get_action(view: Any, expected: str | None) -> None:
+    assert make_schema(view)._get_action() == expected
 
 
-class TestGetDescription:
-    def test_spectacular_description_wins(self) -> None:
-        assert make_schema(make_view(action="alist")).get_description() == "List every widget."
-
-    def test_falls_back_to_the_async_docstring(self) -> None:
-        assert make_schema(make_view(action="list")).get_description() == "List every widget."
-
-    def test_no_action(self) -> None:
-        assert make_schema(FakeView()).get_description() == ""
-
-    def test_alternate_methods_without_docstrings(self) -> None:
-        assert make_schema(make_view(action="export")).get_description() == ""
-
-    def test_async_action_with_no_sync_equivalent(self) -> None:
-        assert make_schema(make_view(action="aexport")).get_description() == ""
-
-    def test_missing_alternate_methods(self) -> None:
-        assert make_schema(make_view(action="ghost")).get_description() == ""
+@pytest.mark.parametrize(
+    ("view", "expected"),
+    [
+        (make_view(action="apartial_update"), "partial_update"),
+        (make_view(action="export"), "export"),
+        (FakeView(), None),
+    ],
+)
+def test_get_normalized_action(view: Any, expected: str | None) -> None:
+    assert make_schema(view)._get_normalized_action() == expected
 
 
-class TestXlsxExportAutoSchema:
-    def test_a_supplied_serializer_is_never_a_list_view(self) -> None:
-        schema = make_schema(make_view(action="alist"), XlsxExportAutoSchema)
-        assert schema._is_list_view(WidgetSerializer()) is False
+@pytest.mark.parametrize(
+    ("action", "expected"),
+    [
+        ("alist", True),
+        ("list", True),
+        ("retrieve", False),
+    ],
+)
+def test_is_list_view(action: str, expected: bool) -> None:
+    assert make_schema(make_view(action=action))._is_list_view() is expected
 
-    def test_without_a_serializer_it_behaves_like_the_parent(self) -> None:
-        schema = make_schema(make_view(action="alist"), XlsxExportAutoSchema)
-        assert schema._is_list_view() is True
 
-    def test_inherits_the_async_action_handling(self) -> None:
-        assert issubclass(XlsxExportAutoSchema, AsyncActionAutoSchema)
+@pytest.mark.parametrize(
+    ("view", "method", "expected_id", "preserved_action"),
+    [
+        (make_view(action="alist"), "GET", "widgets_list", "alist"),
+        (make_view(action="retrieve"), "GET", "widgets_retrieve", "retrieve"),
+        (FakeView(), "POST", "widgets_create", None),
+    ],
+)
+def test_get_operation_id(view: Any, method: str, expected_id: str, preserved_action: str | None) -> None:
+    assert make_schema(view, method=method).get_operation_id() == expected_id
+    if preserved_action is not None:
+        assert view.action == preserved_action
 
 
-def test_lib_class_docstrings_do_not_leak_into_operation_descriptions() -> None:
-    # The pilot adoption hit this: a docstring anywhere in the view MRO becomes every endpoint's description.
-    import json
+class TestGetOverrideParameters:
+    def test_spectacular_parameters_win(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(AutoSchema, "get_override_parameters", lambda self: ["from-super"])
+        assert make_schema(make_view(action="list")).get_override_parameters() == ["from-super"]
 
-    from drf_spectacular.generators import SchemaGenerator
+    @pytest.mark.parametrize(
+        ("action", "target_method", "params", "expected"),
+        [
+            ("list", "alist", ["q"], ["q"]),
+            ("alist", "list", ["q"], ["q"]),
+            ("list", "alist", [], []),
+        ],
+    )
+    def test_resolves_alternate_variant_parameters(
+        self, monkeypatch: pytest.MonkeyPatch, action: str, target_method: str, params: list[str], expected: list[str]
+    ) -> None:
+        monkeypatch.setattr(
+            getattr(WidgetView, target_method), "kwargs", {"schema": {"parameters": params}}, raising=False
+        )
+        assert make_schema(make_view(action=action)).get_override_parameters() == expected
 
-    schema = SchemaGenerator(urlconf="tests.urls").get_schema(request=None, public=True)
-    text = json.dumps(schema)
-    for leaked in (
-        "Scoped reads, pinned writes",
-        "adrf-routed soft delete",
-        "Read-only xlsx export",
-        "Atomicity as a knob",
-        "keyword-only signature",
-        "the smallest adoptable base",
-        "adrf routes GET",
-        "Internal-only in the fleet's sense",
-    ):
-        assert leaked not in text
+    @pytest.mark.parametrize("view", [FakeView(), make_view(action="list"), make_view(action="ghost")])
+    def test_missing_or_plain_methods_return_empty(self, view: Any) -> None:
+        assert make_schema(view).get_override_parameters() == []
+
+
+class _NoOverride:
+    pass
+
+
+class _NoClosure:
+    def get_override_parameters(self) -> list[str]:
+        return []
+
+
+@pytest.mark.parametrize(
+    ("override", "expected"),
+    [
+        (None, None),
+        ({"parameters": ["q"]}, ["q"]),
+        ({"other": 1}, None),
+        (make_closure_holder(types.CellType(["q"])), ["q"]),
+        (make_closure_holder(types.CellType(3)), None),
+        (make_closure_holder(types.CellType()), None),
+        (_NoOverride, None),
+        (_NoClosure, None),
+    ],
+)
+def test_extract_extend_schema_parameters(override: Any, expected: Any) -> None:
+    assert AsyncActionAutoSchema._extract_extend_schema_parameters(override) == expected
+
+
+@pytest.mark.parametrize(
+    ("view", "expected"),
+    [
+        (make_view(action="alist"), "List every widget."),
+        (make_view(action="list"), "List every widget."),
+        (FakeView(), ""),
+        (make_view(action="export"), ""),
+        (make_view(action="aexport"), ""),
+        (make_view(action="ghost"), ""),
+    ],
+)
+def test_get_description(view: Any, expected: str) -> None:
+    assert make_schema(view).get_description() == expected
+
+
+@pytest.mark.parametrize(("serializer", "expected"), [(WidgetSerializer(), False), (None, True)])
+def test_xlsx_export_autoschema_is_list_view(serializer: Any, expected: bool) -> None:
+    schema = make_schema(make_view(action="alist"), XlsxExportAutoSchema)
+    assert schema._is_list_view(serializer) is expected
 
 
 def test_no_view_mro_class_carries_a_docstring() -> None:

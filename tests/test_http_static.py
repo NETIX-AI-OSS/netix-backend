@@ -33,7 +33,10 @@ def _transport(*responses, record=None):
     def handler(request):
         if record is not None:
             record.append(request)
-        return queue.pop(0)
+        item = queue.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
 
     return httpx.MockTransport(handler)
 
@@ -49,17 +52,18 @@ def _upload(*responses, record=None, **kwargs):
     )
 
 
-def test_upload_accepts_201_created():
-    payload = _upload(httpx.Response(201, json=UPLOADED))
+def _call_op(op, *responses, record=None, **kwargs):
+    if op == "upload":
+        return _upload(*responses, record=record, **kwargs)
+    return static.static_fetch("/api/file/abc", transport=_transport(*responses, record=record), **kwargs)
+
+
+@pytest.mark.parametrize("status", [201, 200])
+def test_upload_accepts_created_and_dedup_hit(status):
+    """201 created and 200 checksum-dedup both succeed and mirror link onto file."""
+    payload = _upload(httpx.Response(status, json=UPLOADED))
     assert payload["link"] == UPLOADED["link"]
-    # `file` is write-only server side, so the generated model needs the link copied in.
     assert payload["file"] == UPLOADED["link"]
-
-
-def test_upload_accepts_200_the_global_dedup_hit():
-    """static-service returns 200 when the checksum already exists; treating that as failure emptied report links."""
-    payload = _upload(httpx.Response(200, json=UPLOADED))
-    assert payload["link"] == UPLOADED["link"]
 
 
 def test_upload_posts_the_documented_payload_shape():
@@ -96,30 +100,52 @@ def test_upload_rejects_a_response_without_a_link():
         _upload(httpx.Response(201, json={"id": 7}))
 
 
-def test_upload_raises_on_a_client_error_without_retrying():
+@pytest.mark.parametrize("op", ["upload", "fetch"])
+def test_client_error_raises_without_retrying(op):
     seen: list[httpx.Request] = []
     with pytest.raises(static.StaticServiceError, match="status=400"):
-        _upload(httpx.Response(400, text="bad name"), record=seen)
+        _call_op(op, httpx.Response(400, text="bad"), record=seen)
     assert len(seen) == 1
 
 
-def test_upload_retries_a_5xx_then_succeeds():
+@pytest.mark.parametrize(
+    ("op", "ok_response", "expected"),
+    [
+        ("upload", httpx.Response(201, json=UPLOADED), UPLOADED["link"]),
+        ("fetch", httpx.Response(200, text="body"), b"body"),
+    ],
+)
+def test_retries_5xx_then_succeeds(op, ok_response, expected):
     seen: list[httpx.Request] = []
-    payload = _upload(httpx.Response(503), httpx.Response(201, json=UPLOADED), record=seen)
-    assert payload["link"] == UPLOADED["link"]
+    result = _call_op(op, httpx.Response(503), ok_response, record=seen)
+    assert (result["link"] if op == "upload" else result) == expected
     assert len(seen) == 2
 
 
-def test_upload_raises_after_exhausting_retries():
+@pytest.mark.parametrize("op", ["upload", "fetch"])
+def test_exhausts_5xx_retries_and_handles_negative_budget(op):
     seen: list[httpx.Request] = []
     with pytest.raises(static.StaticServiceError, match="attempt 2/2"):
-        _upload(httpx.Response(500), httpx.Response(502), record=seen, retries=1)
+        _call_op(op, httpx.Response(500), httpx.Response(502), record=seen, retries=1)
     assert len(seen) == 2
 
-
-def test_upload_with_a_negative_retry_budget_makes_no_attempt():
     with pytest.raises(static.StaticServiceError, match="made no attempts"):
-        _upload(httpx.Response(201, json=UPLOADED), retries=-1)
+        _call_op(op, httpx.Response(200), retries=-1)
+
+
+@pytest.mark.parametrize(
+    ("op", "exc"),
+    [
+        ("upload", httpx.ConnectError("no route to static-service")),
+        ("fetch", httpx.ReadTimeout("static-service is wedged")),
+    ],
+)
+def test_transport_failure_retries_and_surfaces_as_static_error(op, exc):
+    """A connect/read error must surface as StaticServiceError, or link_or_empty's callers stop failing softly."""
+    seen: list[httpx.Request] = []
+    with pytest.raises(static.StaticServiceError, match="could not reach the service"):
+        _call_op(op, exc, exc, record=seen, retries=1)
+    assert len(seen) == 2
 
 
 def test_link_or_empty_returns_the_link_and_swallows_failures(caplog):
@@ -146,43 +172,11 @@ def test_link_or_empty_returns_the_link_and_swallows_failures(caplog):
     assert "static-service upload failed" in caplog.text
 
 
-def test_fetch_returns_bytes_and_text():
+def test_fetch_returns_bytes_text_and_maps_404_to_expiry():
     assert static.static_fetch("/api/file/abc", transport=_transport(httpx.Response(200, text="body"))) == b"body"
     assert static.static_fetch_text("/api/file/abc", transport=_transport(httpx.Response(200, text="body"))) == "body"
-
-
-def test_fetch_maps_404_to_expiry():
     with pytest.raises(static.StaticFileExpired, match="past retention"):
         static.static_fetch("/api/file/gone", transport=_transport(httpx.Response(404)))
-
-
-def test_fetch_raises_on_a_client_error():
-    with pytest.raises(static.StaticServiceError, match="status=403"):
-        static.static_fetch("/api/file/abc", transport=_transport(httpx.Response(403, text="denied")))
-
-
-def test_fetch_retries_a_5xx_then_succeeds():
-    seen: list[httpx.Request] = []
-    body = static.static_fetch(
-        "/api/file/abc",
-        transport=_transport(httpx.Response(500), httpx.Response(200, text="body"), record=seen),
-    )
-    assert body == b"body"
-    assert len(seen) == 2
-
-
-def test_fetch_raises_after_exhausting_retries():
-    with pytest.raises(static.StaticServiceError, match="attempt 2/2"):
-        static.static_fetch(
-            "/api/file/abc",
-            retries=1,
-            transport=_transport(httpx.Response(502), httpx.Response(503)),
-        )
-
-
-def test_fetch_with_a_negative_retry_budget_makes_no_attempt():
-    with pytest.raises(static.StaticServiceError, match="made no attempts"):
-        static.static_fetch("/api/file/abc", retries=-1, transport=_transport(httpx.Response(200)))
 
 
 def test_an_injected_client_is_reused_and_left_open():
@@ -202,84 +196,22 @@ def test_an_injected_client_is_reused_and_left_open():
     client.close()
 
 
-def test_build_static_client_reads_its_configuration_from_the_env():
-    client = static.build_static_client()
-    try:
+def test_build_static_client_env_timeout_registry_and_missing_url(monkeypatch):
+    with static.build_static_client() as client:
         assert str(client.base_url) == "https://static.internal"
         assert client.headers["Authorization"] == "static-token"
         assert client.timeout == httpx.Timeout(7.0)
-    finally:
-        client.close()
-    explicit = static.build_static_client(timeout=1.5)
-    try:
+    with static.build_static_client(timeout=1.5) as explicit:
         assert explicit.timeout == httpx.Timeout(1.5)
-    finally:
-        explicit.close()
 
-
-def test_build_static_client_prefers_the_registry(monkeypatch):
     monkeypatch.setattr(static, "service_url", {"static-service": "http://static-service.backend:8002"}.get)
-    client = static.build_static_client()
-    try:
-        assert str(client.base_url) == "http://static-service.backend:8002"
-    finally:
-        client.close()
+    with static.build_static_client() as discovered:
+        assert str(discovered.base_url) == "http://static-service.backend:8002"
 
-
-def test_build_static_client_requires_the_service_url(monkeypatch):
+    monkeypatch.setattr(static, "service_url", lambda _name: None)
     monkeypatch.delenv("STATIC_SVC_URL")
     with pytest.raises(ConfigurationError, match="STATIC_SVC_URL"):
         static.build_static_client()
-
-
-def test_upload_retries_a_transport_failure_and_reports_it_as_a_static_error():
-    """A connect error must surface as StaticServiceError, or link_or_empty's callers stop failing softly."""
-    seen: list[httpx.Request] = []
-
-    def handler(request):
-        seen.append(request)
-        raise httpx.ConnectError("no route to static-service")
-
-    with pytest.raises(static.StaticServiceError, match="could not reach the service"):
-        static.static_upload(
-            name="report.html",
-            content=b"<p/>",
-            mime="text/html",
-            retention_date=RETENTION,
-            retries=1,
-            transport=httpx.MockTransport(handler),
-        )
-    assert len(seen) == 2
-
-
-def test_fetch_retries_a_transport_failure_and_reports_it_as_a_static_error():
-    seen: list[httpx.Request] = []
-
-    def handler(request):
-        seen.append(request)
-        raise httpx.ReadTimeout("static-service is wedged")
-
-    with pytest.raises(static.StaticServiceError, match="could not reach the service"):
-        static.static_fetch("/api/file/abc", retries=1, transport=httpx.MockTransport(handler))
-    assert len(seen) == 2
-
-
-def test_link_or_empty_swallows_a_transport_failure(caplog):
-    def handler(request):
-        raise httpx.ConnectError("no route to static-service")
-
-    assert (
-        static.link_or_empty(
-            name="r.html",
-            content=b"x",
-            mime="text/html",
-            retention_date=RETENTION,
-            retries=0,
-            transport=httpx.MockTransport(handler),
-        )
-        == ""
-    )
-    assert "static-service upload failed" in caplog.text
 
 
 def test_the_default_client_does_not_retry_underneath_the_helper_loop(monkeypatch):

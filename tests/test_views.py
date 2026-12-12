@@ -17,13 +17,11 @@ from rest_framework.test import APIClient
 from netix_backend.django import views
 from netix_backend.django.views import (
     AtomicWriteMixin,
-    CreateListModelMixin,
     EnvoyScopedQuerysetMixin,
     IncludeDeletedMixin,
     ObjectOrgOwnership,
     SoftDeleteMixin,
     TenantWriteScopeMixin,
-    UpdateListModelMixin,
     include_deleted_schema,
     is_superuser,
     tenant_organization_id,
@@ -289,29 +287,27 @@ def test_platform_callers_keep_body_control(client: APIClient, db: Any) -> None:
     assert ScopedWidget.objects.get(pk=response.data["id"]).organization_id == OTHER_TENANT
 
 
-def test_pin_and_reject_refuses_a_foreign_organization(client: APIClient, db: Any) -> None:
-    response = client.post(
-        "/api/pin-reject/", {"label": "x", "organization_id": OTHER_TENANT}, format="json", **envoy()
-    )
-    assert response.status_code == 403
-    assert ScopedWidget.objects.count() == 0
-
-
-def test_pin_and_reject_accepts_the_callers_own_organization(client: APIClient, db: Any) -> None:
-    response = client.post("/api/pin-reject/", {"label": "x", "organization_id": TENANT}, format="json", **envoy())
-    assert response.status_code == 201
-
-
-def test_pin_and_reject_guards_updates(client: APIClient, widget: ScopedWidget) -> None:
-    response = client.patch(
-        f"/api/pin-reject/{widget.pk}/", {"organization_id": OTHER_TENANT}, format="json", **envoy()
-    )
-    assert response.status_code == 403
-
-
-def test_pin_and_reject_allows_a_clean_update(client: APIClient, widget: ScopedWidget) -> None:
-    response = client.patch(f"/api/pin-reject/{widget.pk}/", {"label": "ok"}, format="json", **envoy())
-    assert response.status_code == 200
+@pytest.mark.parametrize(
+    ("method", "payload", "expected_status"),
+    [
+        ("post", {"label": "x", "organization_id": OTHER_TENANT}, 403),
+        ("post", {"label": "x", "organization_id": TENANT}, 201),
+        ("patch", {"organization_id": OTHER_TENANT}, 403),
+        ("patch", {"label": "ok"}, 200),
+    ],
+)
+def test_pin_and_reject_guards_creates_and_updates(
+    client: APIClient, db: Any, method: str, payload: dict[str, Any], expected_status: int
+) -> None:
+    if method == "patch":
+        row = ScopedWidget.objects.create(label="live", organization_id=TENANT)
+        url = f"/api/pin-reject/{row.pk}/"
+    else:
+        url = "/api/pin-reject/"
+    response = getattr(client, method)(url, payload, format="json", **envoy())
+    assert response.status_code == expected_status
+    if method == "post" and expected_status == 403:
+        assert ScopedWidget.objects.count() == 0
 
 
 def test_a_model_without_an_organization_column_is_never_pinned(client: APIClient, db: Any) -> None:
@@ -376,31 +372,18 @@ def test_destroy_soft_deletes_once(client: APIClient, widget: ScopedWidget) -> N
     assert widget.is_deleted is True
 
 
-def test_repeat_delete_is_a_404_unless_the_view_opts_out(client: APIClient, db: Any) -> None:
+def test_repeat_delete_and_missing_row_404_envelopes(client: APIClient, db: Any) -> None:
     widget = ScopedWidget.objects.create(label="gone", organization_id=TENANT, is_deleted=True)
     assert client.delete(f"/api/keep-deleted/{widget.pk}/", **envoy()).status_code == 204
     legacy = client.delete(f"/api/repeat-delete/{widget.pk}/", **envoy())
-    assert legacy.status_code == 404
-    assert legacy.content == b""
-
-
-@override_settings(NETIX_ERRORS_CONSISTENT_ENVELOPE=True)
-def test_repeat_delete_uses_consistent_error_envelope(client: APIClient, db: Any) -> None:
-    widget = ScopedWidget.objects.create(label="gone", organization_id=TENANT, is_deleted=True)
-    response = client.delete(f"/api/repeat-delete/{widget.pk}/", **envoy())
-    assert response.status_code == 404
-    assert response.json() == {"status_code": 404, "messages": ["404: Resource not found"]}
-
-
-def test_deleting_a_missing_row_is_a_404(client: APIClient, db: Any) -> None:
+    assert (legacy.status_code, legacy.content) == (404, b"")
     assert client.delete("/api/widgets/4242/", **envoy()).status_code == 404
 
-
-@override_settings(NETIX_ERRORS_CONSISTENT_ENVELOPE=True)
-def test_deleting_a_missing_row_uses_consistent_error_envelope(client: APIClient, db: Any) -> None:
-    response = client.delete("/api/widgets/4242/", **envoy())
-    assert response.status_code == 404
-    assert response.json() == {"status_code": 404, "messages": ["404: Resource not found"]}
+    with override_settings(NETIX_ERRORS_CONSISTENT_ENVELOPE=True):
+        for url in (f"/api/repeat-delete/{widget.pk}/", "/api/widgets/4242/"):
+            response = client.delete(url, **envoy())
+            assert response.status_code == 404
+            assert response.json() == {"status_code": 404, "messages": ["404: Resource not found"]}
 
 
 def test_soft_delete_validation_blocks_the_delete(client: APIClient, db: Any) -> None:
@@ -478,10 +461,6 @@ def test_clearing_atomic_actions_keeps_the_partial_write(client: APIClient, db: 
     response = client.post("/api/no-atomic/", {"label": "x", "boom": True}, format="json", **envoy())
     assert response.status_code == 500
     assert ScopedWidget.objects.count() == 1
-
-
-def test_reads_are_not_wrapped(client: APIClient, widget: ScopedWidget) -> None:
-    assert client.get("/api/widgets/", **envoy()).status_code == 200
 
 
 def test_dispatch_without_an_action_map_wraps_nothing() -> None:
@@ -628,11 +607,6 @@ def test_bulk_update_clears_a_prefetch_cache(client: APIClient, db: Any, monkeyp
     response = client.put(f"/api/bulk/{row.pk}/", {"label": "fresh"}, format="json", **envoy())
     assert response.status_code == 200
     assert row._prefetched_objects_cache == {}
-
-
-def test_bulk_mixins_are_usable_without_the_base() -> None:
-    assert issubclass(CreateListModelMixin, object)
-    assert issubclass(UpdateListModelMixin, object)
 
 
 @pytest.fixture

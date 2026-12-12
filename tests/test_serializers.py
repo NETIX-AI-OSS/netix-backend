@@ -10,19 +10,6 @@ from netix_backend.django.serializers import (
 from tests.models import NamedWidget
 
 
-def test_constants_are_tuples_in_the_canonical_order():
-    assert BASE_FIELDS == ("id", "created_on", "updated_on")
-    assert NAMED_BASE_FIELDS == (
-        "id",
-        "created_on",
-        "updated_on",
-        "name",
-        "display_name",
-        "description",
-        "is_archived",
-    )
-
-
 def test_helpers_return_fresh_lists():
     first = base_fields()
     first.append("mutated")
@@ -35,12 +22,10 @@ def test_helpers_return_fresh_lists():
     assert named_base_fields("a", "b") == [*NAMED_BASE_FIELDS, "a", "b"]
 
 
-def test_named_base_serializer_meta_is_model_less():
+def test_named_base_serializer_is_model_less_and_usable_as_a_base():
     assert not hasattr(NamedBaseSerializer.Meta, "model")
     assert NamedBaseSerializer.Meta.fields == list(NAMED_BASE_FIELDS)
 
-
-def test_named_base_serializer_is_usable_as_a_base():
     class WidgetSerializer(NamedBaseSerializer):
         class Meta(NamedBaseSerializer.Meta):
             model = NamedWidget

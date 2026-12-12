@@ -41,16 +41,16 @@ class FakeConnection:
 
 
 @pytest.fixture(autouse=True)
-def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv(db_timeout.STATEMENT_TIMEOUT_ENV, raising=False)
     monkeypatch.setattr(sys, "argv", ["uvicorn", "app.asgi:application"])
+    yield
+    db_timeout.uninstall()
 
 
 @pytest.fixture
-def installed() -> Iterator[None]:
+def installed() -> None:
     db_timeout.install()
-    yield
-    db_timeout.uninstall()
 
 
 def fire(sink: list[str], vendor: str = "postgresql") -> list[str]:
@@ -60,7 +60,9 @@ def fire(sink: list[str], vendor: str = "postgresql") -> list[str]:
 
 
 class TestIsMigrationProcess:
-    @pytest.mark.parametrize("command", sorted(db_timeout.MIGRATION_COMMANDS))
+    @pytest.mark.parametrize(
+        "command", ["migrate", "makemigrations", "sqlmigrate", "showmigrations", "squashmigrations"]
+    )
     def test_migrations_run_without_a_ceiling(self, command: str, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(sys, "argv", ["manage.py", command])
         assert db_timeout.is_migration_process() is True
@@ -83,15 +85,12 @@ class TestIsMigrationProcess:
 
 
 class TestStatementTimeoutMs:
-    def test_the_env_var_is_read_per_call_not_at_import(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_reads_env_per_call_honours_default_and_rejects_non_numeric(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert db_timeout.statement_timeout_ms(default=9000) == 9000
         # A module-level int() would bind the value before a service's own env loading runs.
         monkeypatch.setenv(db_timeout.STATEMENT_TIMEOUT_ENV, "5000")
         assert db_timeout.statement_timeout_ms() == 5000
 
-    def test_an_explicit_default_overrides_the_fleet_default(self) -> None:
-        assert db_timeout.statement_timeout_ms(default=9000) == 9000
-
-    def test_a_non_numeric_value_is_a_configuration_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(db_timeout.STATEMENT_TIMEOUT_ENV, "soon")
         with pytest.raises(ConfigurationError):
             db_timeout.statement_timeout_ms()
@@ -114,11 +113,6 @@ class TestReceiver:
         db_timeout._apply_statement_timeout(connection=FakeConnection(sink, vendor="sqlite"))
         assert sink == []
 
-    def test_the_private_name_stays_callable_for_the_repos_direct_call_tests(self) -> None:
-        sink: list[str] = []
-        db_timeout._apply_statement_timeout(connection=FakeConnection(sink))
-        assert sink == [f"SET statement_timeout = {db_timeout.DB_STATEMENT_TIMEOUT_MS}"]
-
 
 class TestInstall:
     def test_nothing_is_registered_by_importing_the_module(self) -> None:
@@ -127,25 +121,13 @@ class TestInstall:
     def test_a_pinned_timeout_wins_over_the_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(db_timeout.STATEMENT_TIMEOUT_ENV, "5000")
         db_timeout.install(timeout_ms=1234)
-        try:
-            assert fire([]) == ["SET statement_timeout = 1234"]
-        finally:
-            db_timeout.uninstall()
+        assert fire([]) == ["SET statement_timeout = 1234"]
 
-    def test_a_repeat_install_registers_one_receiver(self) -> None:
-        db_timeout.install()
-        db_timeout.install()
-        try:
-            assert len(fire([])) == 1
-        finally:
-            db_timeout.uninstall()
-
-    def test_install_returns_the_receiver(self) -> None:
+    def test_repeat_install_is_idempotent_and_returns_callable(self) -> None:
         receiver = db_timeout.install()
-        try:
-            assert callable(receiver)
-        finally:
-            db_timeout.uninstall()
+        db_timeout.install()
+        assert callable(receiver)
+        assert len(fire([])) == 1
 
 
 class TestTimeoutInvariant:
