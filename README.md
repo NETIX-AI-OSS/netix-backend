@@ -30,7 +30,7 @@ Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[e
 | `netix_backend.observability.otel` | `configure()`, `is_configured()`, `reset_for_tests()`, OTel bootstrap, importable without the SDK (needs the `otel` extra to actually trace) |
 | `netix_backend.observability.otel_middleware` | `AsyncDjangoMiddleware`, OTel's Django middleware made async-capable; `configure()` installs it, needs the `otel` extra |
 | `netix_backend.observability.logging` | `logging_config()` dictConfig factory, `CONSOLE_FORMAT`, `TRACE_ID_FIELDS`, `TRACE_ID_DEFAULTS`, `ContextFormatter`, `log_context` |
-| `netix_backend.observability.sentry_filters` | `chain`, `drop_cancelled_errors`, `drop_client_errors`, `group_log_events_by_template`, `drop_matching_signatures`, `fingerprint_matching_signatures`, `fingerprint_db_infra_errors`, `fingerprint_db_statement_timeouts`, `fingerprint_asgi_executor_teardown`, `IGNORED_TELEMETRY_LOGGERS`, `DB_CONNECT_SIGNATURES` / `DB_READONLY_SIGNATURES` / `DB_STATEMENT_TIMEOUT_SIGNATURES` / `ASGI_EXECUTOR_TEARDOWN_SIGNATURES` |
+| `netix_backend.observability.sentry_filters` | `chain`, `drop_cancelled_errors`, `drop_client_errors`, `group_log_events_by_template`, `drop_matching_signatures`, `fingerprint_matching_signatures`, `fingerprint_db_infra_errors`, `fingerprint_db_statement_timeouts`, `fingerprint_asgi_executor_teardown`, `drop_asgi_executor_teardown`, `IGNORED_TELEMETRY_LOGGERS`, `DB_CONNECT_SIGNATURES` / `DB_READONLY_SIGNATURES` / `DB_STATEMENT_TIMEOUT_SIGNATURES` / `ASGI_EXECUTOR_TEARDOWN_SIGNATURES` |
 | `netix_backend.cloning` | `TEMPLATE_ORG_ID`, `ORG_KEY_PREFIX`, `PROVENANCE_FIELDS`, `org_prefix`, `base_key`, `org_key`, `key_owner`, `is_org_key`, importable without Django configured |
 | `netix_backend.database` | `postgres_database()`, `replica_of()`, `FromEnv`, `OMIT` / `REQUIRED`, DATABASES factories, importable without Django configured (alias: `netix_backend.django.database`) |
 | `netix_backend.observability.sentry` | `configure_sentry()`, the shared `sentry_sdk.init` wrapper; `sentry_sdk` imported lazily, `environment` always explicit; `is_interactive_shell()`, `INTERACTIVE_SHELL_COMMANDS`, `BARE_INTERPRETER_ARGV0` |
@@ -86,6 +86,10 @@ if settings.DEBUG or os.environ.get("DJANGO_SERVE_STATIC", "TRUE") == "TRUE":
 # Ceiling outside the Django handler: an entry in MIDDLEWARE stalls the event loop instead of protecting it.
 application = LifespanWrapper(ServiceRegistrationASGI(RequestTimeoutMiddleware(application)))
 ```
+
+`LifespanWrapper` answers the lifespan handshake and refuses every websocket upgrade with
+`websocket.close` code 1008 (HTTP 403 to the client), since Django's `ASGIHandler` raises on websocket
+scopes and every NETIX Django service is HTTP-only.
 
 The ceiling reads `REQUEST_TIMEOUT_SECONDS` (default 120) and `MAX_ABANDONED_REQUESTS` (default 50)
 at import, and resolves them per instance in `__init__`, so both stay patchable in tests. Only
@@ -337,13 +341,13 @@ is as often one slow application query as it is infrastructure. A service whose
 `("db-infra", "postgres-statement-timeout")` fingerprint rather than merging into the
 connection-failure issue.
 
-## ASGI executor-teardown fingerprint
+## ASGI executor-teardown filter
 
 ```python
 from netix_backend.observability.sentry_filters import (
     chain,
+    drop_asgi_executor_teardown,
     drop_cancelled_errors,
-    fingerprint_asgi_executor_teardown,
     fingerprint_db_infra_errors,
     group_log_events_by_template,
 )
@@ -351,7 +355,7 @@ from netix_backend.observability.sentry_filters import (
 before_send = chain(
     drop_cancelled_errors,
     fingerprint_db_infra_errors,
-    fingerprint_asgi_executor_teardown,
+    drop_asgi_executor_teardown,
     group_log_events_by_template,  # last, or it claims the uvicorn log form first
 )
 ```
@@ -365,6 +369,11 @@ per request, but it is reported twice, DjangoIntegration's capture and uvicorn's
 `("asgi-shutdown", "current-thread-executor-quit")`, the fingerprint `user-management` already
 uses. It fingerprints rather than drops: the same text also covers a genuinely broken executor,
 which the message alone cannot distinguish.
+
+`drop_asgi_executor_teardown` drops instead, because a fingerprinted issue still reopens on every
+release. It also drops the same hang-up seen from the view thread,
+`ValueError: I/O operation on closed file.` raised from `django/http/request.py` while the view
+reads a body the disconnect closed; the same error from any other frame is kept.
 
 ## Test settings
 

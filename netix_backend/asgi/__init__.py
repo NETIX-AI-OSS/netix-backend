@@ -3,7 +3,7 @@
 # Importable without Django configured; every settings read is lazy.
 # netix_backend.asgi.testing stays out of these exports because it imports pytest.
 
-from netix_backend.asgi.lifespan import LifespanWrapper, serve_lifespan, wrap
+from netix_backend.asgi.lifespan import WEBSOCKET_REJECT_CODE, LifespanWrapper, reject_websocket, serve_lifespan, wrap
 from netix_backend.asgi.registration import (
     RETRY_DELAYS,
     ServiceRegistrationASGI,
@@ -41,6 +41,7 @@ __all__ = (
     "RETRY_DELAYS",
     "SAFE_METHODS",
     "TIMEOUT_MESSAGE",
+    "WEBSOCKET_REJECT_CODE",
     "ASGIApp",
     "ErrorRenderer",
     "LifespanWrapper",
@@ -61,6 +62,7 @@ __all__ = (
     "registration_enabled",
     "registration_payload",
     "registration_started",
+    "reject_websocket",
     "reset_registration_state",
     "serve_lifespan",
     "text_messages",

@@ -2,7 +2,7 @@
 
 import pytest
 
-from netix_backend.asgi.lifespan import LifespanWrapper, serve_lifespan, wrap
+from netix_backend.asgi.lifespan import WEBSOCKET_REJECT_CODE, LifespanWrapper, reject_websocket, serve_lifespan, wrap
 
 
 class Channel:
@@ -63,9 +63,9 @@ async def test_django_never_sees_the_lifespan_scope(form):
     assert app.calls == []
 
 
-@pytest.mark.parametrize("form", [wrap, LifespanWrapper])
-@pytest.mark.parametrize("scope_type", ["http", "websocket"])
-async def test_other_scopes_are_forwarded_untouched(form, scope_type):
+@pytest.mark.parametrize(("form", "scope_type"), [(wrap, "http"), (wrap, "websocket"), (LifespanWrapper, "http")])
+async def test_served_scopes_are_forwarded_untouched(form, scope_type):
+    """wrap() stays websocket-transparent: tag-service routes its Channels websockets through it."""
     app = RecordingApp()
     channel = Channel([])
     scope = {"type": scope_type, "path": "/gateways/"}
@@ -79,3 +79,23 @@ async def test_serve_lifespan_can_be_driven_directly():
     channel = Channel([{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}])
     await serve_lifespan(channel.receive, channel.send)
     assert channel.sent == [{"type": "lifespan.startup.complete"}, {"type": "lifespan.shutdown.complete"}]
+
+
+@pytest.mark.parametrize("path", ["/socket.io/", "/-/socket.io/", "/ws", "/ws/", "/websocket"])
+async def test_websocket_upgrades_are_refused_before_django(path):
+    """The 2026-11-26 scanner probe: Django's ValueError on each path minted one GlitchTip issue per URL."""
+    app = RecordingApp()
+    channel = Channel([{"type": "websocket.connect"}])
+    await LifespanWrapper(app)({"type": "websocket", "path": path}, channel.receive, channel.send)
+    assert app.calls == []
+    assert channel.sent == [{"type": "websocket.close", "code": 1008}]
+
+
+async def test_reject_websocket_ignores_a_client_that_already_left():
+    channel = Channel([{"type": "websocket.disconnect", "code": 1006}])
+    await reject_websocket(channel.receive, channel.send)
+    assert channel.sent == []
+
+
+def test_reject_code_is_policy_violation():
+    assert WEBSOCKET_REJECT_CODE == 1008

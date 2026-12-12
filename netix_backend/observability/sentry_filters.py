@@ -53,12 +53,13 @@ DB_READONLY_SIGNATURES: tuple[str, ...] = ("in a read-only transaction",)
 # `fingerprint_db_statement_timeouts` when the timeout is short enough to be purely an infra circuit-breaker.
 DB_STATEMENT_TIMEOUT_SIGNATURES: tuple[str, ...] = ("canceling statement due to statement timeout",)
 
-# asgiref#526: a client that disconnects before a response exists makes Django's ASGI handler send
-# request_finished, whose sync receivers hit an already-quit CurrentThreadExecutor. Harmless per request, but it
-# arrives twice -- DjangoIntegration's capture and uvicorn's "Exception in ASGI application" log -- and fragments by
-# view and logger. Matched on message text because the logger is not stable. Fingerprinted rather than dropped: the
-# same RuntimeError text also covers a genuinely *broken* executor, which text alone cannot tell apart.
+# asgiref#526 client-disconnect race, matched on text because the logger varies by view and capture path.
 ASGI_EXECUTOR_TEARDOWN_SIGNATURES: tuple[str, ...] = ("CurrentThreadExecutor already quit or is broken",)
+
+# The same hang-up seen from the sync view thread: Django closed the spooled body while the view was still reading it.
+ASGI_CLOSED_BODY_SIGNATURE = "I/O operation on closed file"
+# Only this frame makes the closed-file ValueError a request-body race; anywhere else it is a real bug.
+ASGI_CLOSED_BODY_MODULE = "django/http/request.py"
 
 
 def hint_exception(hint: Hint | None) -> BaseException | None:
@@ -120,6 +121,45 @@ def event_text_candidates(event: Event, hint: Hint | None = None) -> list[str]:
 def event_text(event: Event, hint: Hint | None = None) -> str:
     """The candidates joined into one blob, which is what every signature rule matches against."""
     return "\n".join(event_text_candidates(event, hint))
+
+
+def _serialized_frame_paths(event: Event) -> list[str]:
+    """Every filename/abs_path in the serialized stack traces of *event*."""
+    paths: list[str] = []
+    for exc_data in _exception_values(event):
+        stacktrace = exc_data.get("stacktrace") if isinstance(exc_data, Mapping) else None
+        frames = stacktrace.get("frames") if isinstance(stacktrace, Mapping) else None
+        for frame in frames if isinstance(frames, list) else []:
+            if isinstance(frame, Mapping):
+                paths += [str(frame[key]) for key in ("filename", "abs_path") if frame.get(key)]
+    return paths
+
+
+def _traceback_paths(exc: BaseException | None) -> list[str]:
+    """Every frame filename in the traceback of *exc*."""
+    paths: list[str] = []
+    tb = exc.__traceback__ if isinstance(exc, BaseException) else None
+    while tb is not None:
+        paths.append(tb.tb_frame.f_code.co_filename)
+        tb = tb.tb_next
+    return paths
+
+
+def is_asgi_closed_body_read(event: Event, hint: Hint | None = None) -> bool:
+    """True for the closed-file ValueError raised while Django's request.body reads a body the disconnect closed."""
+    if ASGI_CLOSED_BODY_SIGNATURE not in event_text(event, hint):
+        return False
+    paths = _serialized_frame_paths(event) + _traceback_paths(hint_exception(hint))
+    return any(path.replace("\\", "/").endswith(ASGI_CLOSED_BODY_MODULE) for path in paths)
+
+
+def drop_asgi_executor_teardown(event: Event, hint: Hint | None = None) -> Event | None:
+    """Drop the asgiref#526 client-disconnect race in both its executor-quit and closed-body forms."""
+    if any(signature in event_text(event, hint) for signature in ASGI_EXECUTOR_TEARDOWN_SIGNATURES):
+        return None
+    if is_asgi_closed_body_read(event, hint):
+        return None
+    return event
 
 
 def drop_cancelled_errors(event: Event, hint: Hint | None = None) -> Event | None:
@@ -237,6 +277,8 @@ fingerprint_asgi_executor_teardown: EventFilter = fingerprint_matching_signature
 
 
 __all__ = (
+    "ASGI_CLOSED_BODY_MODULE",
+    "ASGI_CLOSED_BODY_SIGNATURE",
     "ASGI_EXECUTOR_TEARDOWN_SIGNATURES",
     "DB_CONNECT_SIGNATURES",
     "DB_READONLY_SIGNATURES",
@@ -246,6 +288,7 @@ __all__ = (
     "EventFilter",
     "Hint",
     "chain",
+    "drop_asgi_executor_teardown",
     "drop_cancelled_errors",
     "drop_client_errors",
     "drop_matching_signatures",
@@ -258,4 +301,5 @@ __all__ = (
     "fingerprint_matching_signatures",
     "group_log_events_by_template",
     "hint_exception",
+    "is_asgi_closed_body_read",
 )
