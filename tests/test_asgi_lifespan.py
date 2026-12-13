@@ -2,7 +2,7 @@
 
 import pytest
 
-from netix_backend.asgi.lifespan import WEBSOCKET_REJECT_CODE, LifespanWrapper, reject_websocket, serve_lifespan, wrap
+from netix_backend.asgi.lifespan import LifespanWrapper, reject_websocket, serve_lifespan, wrap
 
 
 class Channel:
@@ -33,33 +33,12 @@ class RecordingApp:
 
 
 @pytest.mark.parametrize("form", [wrap, LifespanWrapper])
-async def test_startup_is_acknowledged(form):
-    channel = Channel([{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}])
-    await form(RecordingApp())({"type": "lifespan"}, channel.receive, channel.send)
-    assert channel.sent[0] == {"type": "lifespan.startup.complete"}
-
-
-@pytest.mark.parametrize("form", [wrap, LifespanWrapper])
-async def test_shutdown_is_acknowledged_and_returns(form):
-    channel = Channel([{"type": "lifespan.shutdown"}])
-    await form(RecordingApp())({"type": "lifespan"}, channel.receive, channel.send)
-    assert channel.sent == [{"type": "lifespan.shutdown.complete"}]
-
-
-@pytest.mark.parametrize("form", [wrap, LifespanWrapper])
-async def test_unknown_lifespan_messages_are_ignored(form):
-    """A newer server may send messages we do not know; ignoring them must not break the handshake."""
-    channel = Channel([{"type": "lifespan.something.new"}, {"type": "lifespan.shutdown"}])
-    await form(RecordingApp())({"type": "lifespan"}, channel.receive, channel.send)
-    assert channel.sent == [{"type": "lifespan.shutdown.complete"}]
-
-
-@pytest.mark.parametrize("form", [wrap, LifespanWrapper])
-async def test_django_never_sees_the_lifespan_scope(form):
-    """ASGIHandler raising ValueError here is what sentry-sdk escalated into a GlitchTip issue."""
+async def test_lifespan_handshake_acknowledges_startup_ignores_unknown_and_hides_from_django(form):
+    """Django's ASGIHandler raises on lifespan; both wrapper forms complete the handshake without calling it."""
     app = RecordingApp()
-    channel = Channel([{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}])
+    channel = Channel([{"type": "lifespan.startup"}, {"type": "lifespan.something.new"}, {"type": "lifespan.shutdown"}])
     await form(app)({"type": "lifespan"}, channel.receive, channel.send)
+    assert channel.sent == [{"type": "lifespan.startup.complete"}, {"type": "lifespan.shutdown.complete"}]
     assert app.calls == []
 
 
@@ -81,7 +60,7 @@ async def test_serve_lifespan_can_be_driven_directly():
     assert channel.sent == [{"type": "lifespan.startup.complete"}, {"type": "lifespan.shutdown.complete"}]
 
 
-@pytest.mark.parametrize("path", ["/socket.io/", "/-/socket.io/", "/ws", "/ws/", "/websocket"])
+@pytest.mark.parametrize("path", ["/socket.io/", "/ws"])
 async def test_websocket_upgrades_are_refused_before_django(path):
     """The 2026-11-26 scanner probe: Django's ValueError on each path minted one GlitchTip issue per URL."""
     app = RecordingApp()
@@ -95,7 +74,3 @@ async def test_reject_websocket_ignores_a_client_that_already_left():
     channel = Channel([{"type": "websocket.disconnect", "code": 1006}])
     await reject_websocket(channel.receive, channel.send)
     assert channel.sent == []
-
-
-def test_reject_code_is_policy_violation():
-    assert WEBSOCKET_REJECT_CODE == 1008

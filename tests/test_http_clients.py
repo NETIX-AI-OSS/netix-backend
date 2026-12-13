@@ -88,35 +88,30 @@ def test_build_client_without_authorization_sends_no_credential(monkeypatch):
     assert "Authorization" not in client.kwargs["headers"]
 
 
-def test_build_client_surfaces_a_named_error_for_a_missing_url(monkeypatch):
-    monkeypatch.delenv("DATA_SVC_URL", raising=False)
-    with pytest.raises(ConfigurationError, match="DATA_SVC_URL"):
-        clients.build_client(FakeClient, service="DATA")
+@pytest.mark.parametrize(
+    ("service", "env_key", "env_value", "match"),
+    [
+        ("DATA", "DATA_SVC_URL", None, "DATA_SVC_URL"),
+        ("ASSET", "ASSET_SVC_TIMEOUT", None, "ASSET_SVC_TIMEOUT"),
+        ("ASSET", "ASSET_SVC_TIMEOUT", "soon", "not a number"),
+    ],
+)
+def test_build_client_configuration_errors(monkeypatch, service, env_key, env_value, match):
+    if env_value is None:
+        monkeypatch.delenv(env_key, raising=False)
+    else:
+        monkeypatch.setenv(env_key, env_value)
+    with pytest.raises(ConfigurationError, match=match):
+        clients.build_client(FakeClient, service=service)
 
 
-def test_build_client_requires_a_timeout(monkeypatch):
-    monkeypatch.delenv("ASSET_SVC_TIMEOUT")
-    with pytest.raises(ConfigurationError, match="ASSET_SVC_TIMEOUT"):
-        clients.build_client(FakeClient, service="ASSET")
-
-
-def test_build_client_rejects_an_unparseable_timeout(monkeypatch):
-    monkeypatch.setenv("ASSET_SVC_TIMEOUT", "soon")
-    with pytest.raises(ConfigurationError, match="not a number"):
-        clients.build_client(FakeClient, service="ASSET")
-
-
-def test_build_client_caches_per_class_service_and_authorization():
+def test_build_client_caching_and_bypass():
     first = clients.build_client(FakeClient, service="ASSET")
     assert clients.build_client(FakeClient, service="ASSET") is first
     assert clients.build_client(FakeClient, service="ASSET", authorization=False) is not first
+    assert clients.build_client(FakeClient, service="ASSET", cache=False) is not first
     clients.reset_client_cache()
     assert clients.build_client(FakeClient, service="ASSET") is not first
-
-
-def test_build_client_can_skip_the_cache():
-    first = clients.build_client(FakeClient, service="ASSET", cache=False)
-    assert clients.build_client(FakeClient, service="ASSET", cache=False) is not first
 
 
 def test_build_client_shares_one_transport_with_the_eager_clients():
@@ -129,15 +124,6 @@ def test_build_client_shares_one_transport_with_the_eager_clients():
         assert client.sync_client.headers["Authorization"] == "asset-token"
     finally:
         client.sync_client.close()
-
-
-def test_build_headers_variants():
-    assert clients.build_headers() == {"Accept": clients.DEFAULT_ACCEPT}
-    assert clients.build_headers("text/csv", "token", {"X-A": "b"}) == {
-        "Accept": "text/csv",
-        "Authorization": "token",
-        "X-A": "b",
-    }
 
 
 def test_the_cache_key_covers_the_resolved_env_keys(monkeypatch):

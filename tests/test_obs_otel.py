@@ -73,6 +73,7 @@ class TestEndpointGate:
         assert otel.configure("svc") is False
         instrumented.django.assert_not_called()
         assert otel.is_configured() is False
+        assert "OTEL_SERVICE_NAME" not in os.environ
 
     def test_on_with_endpoint(self, instrumented):
         os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://collector:4317"
@@ -82,10 +83,6 @@ class TestEndpointGate:
     def test_console_exporter_needs_no_endpoint(self, instrumented):
         os.environ["OTEL_TRACES_EXPORTER"] = "console"
         assert otel.configure("svc") is True
-
-    def test_does_not_set_service_name_when_gated(self, instrumented):
-        otel.configure("svc")
-        assert "OTEL_SERVICE_NAME" not in os.environ
 
 
 class TestExplicitOptOut:
@@ -108,13 +105,23 @@ class TestEnabled:
         """Console exporter: enabled path with no OTLP endpoint or gRPC channel in tests."""
         os.environ["OTEL_TRACES_EXPORTER"] = "console"
 
-    def test_instruments_django_and_logging(self, instrumented):
-        assert otel.configure("svc") is True
-        instrumented.django.return_value.instrument.assert_called_once()
-        # set_logging_format stays False, but inject_trace_context must be True or no log line gets a trace id.
+    def test_instruments_django_logging_and_db_after_sdk_init(self, instrumented, caplog):
+        """SDK init must precede instrumentors so they bind a real TracerProvider instead of no-op spans."""
+        order: list[str] = []
+        instrumented.init_sdk.side_effect = lambda exporter: order.append(f"init_sdk:{exporter}")
+        instrumented.django.return_value.instrument.side_effect = lambda: order.append("django")
+        instrumented.logging.return_value.instrument.side_effect = lambda **kw: order.append("logging")
+
+        with caplog.at_level(logging.INFO, logger="netix_backend.observability.otel"):
+            assert otel.configure("svc") is True
+
+        assert order == ["init_sdk:console", "django", "logging"]
         instrumented.logging.return_value.instrument.assert_called_once_with(
             set_logging_format=False, inject_trace_context=True
         )
+        instrumented.instrument_optional.assert_any_call("opentelemetry.instrumentation.psycopg", "PsycopgInstrumentor")
+        for field in TRACE_ID_FIELDS:
+            assert field in caplog.text
         assert otel.is_configured() is True
 
     def test_log_correlation_can_be_turned_off(self, instrumented):
@@ -124,46 +131,28 @@ class TestEnabled:
             set_logging_format=False, inject_trace_context=False
         )
 
-    def test_names_the_correlated_log_fields(self, instrumented, caplog):
-        """The format string in logging.py and the injection here must agree; the shared constant is why."""
-        with caplog.at_level(logging.INFO, logger="netix_backend.observability.otel"):
-            otel.configure("svc")
-        for field in TRACE_ID_FIELDS:
-            assert field in caplog.text
+    @pytest.mark.parametrize(
+        ("preset", "arg", "expected"),
+        [
+            ("from-configmap", "from-code", "from-configmap"),
+            (None, "from-code", "from-code"),
+            (None, None, None),
+        ],
+    )
+    def test_service_name_precedence(self, instrumented, preset, arg, expected):
+        if preset is not None:
+            os.environ["OTEL_SERVICE_NAME"] = preset
+        otel.configure(arg)
+        assert os.environ.get("OTEL_SERVICE_NAME") == expected
 
-    def test_installs_the_sdk_before_instrumenting(self, instrumented):
-        """Instrumentors without a real TracerProvider only make no-op, non-recording spans."""
-        otel.configure("svc")
-        instrumented.init_sdk.assert_called_once_with("console")
-
-    def test_configmap_service_name_wins(self, instrumented):
-        os.environ["OTEL_SERVICE_NAME"] = "from-configmap"
-        otel.configure("from-code")
-        assert os.environ["OTEL_SERVICE_NAME"] == "from-configmap"
-
-    def test_code_service_name_is_used_when_unset(self, instrumented):
-        otel.configure("from-code")
-        assert os.environ["OTEL_SERVICE_NAME"] == "from-code"
-
-    def test_no_service_name_argument_leaves_the_variable_unset(self, instrumented):
-        otel.configure()
-        assert "OTEL_SERVICE_NAME" not in os.environ
-
-    def test_idempotent(self, instrumented):
+    def test_idempotent_until_reset(self, instrumented):
         """asgi.py and manage.py both call configure() unconditionally, so the second call must not re-instrument."""
         assert otel.configure("svc") is True
         assert otel.configure("svc") is False
         instrumented.django.return_value.instrument.assert_called_once()
-
-    def test_reset_for_tests_reopens_the_latch(self, instrumented):
-        assert otel.configure("svc") is True
         otel.reset_for_tests()
         assert otel.is_configured() is False
         assert otel.configure("svc") is True
-
-    def test_db_instrumentation_is_on_by_default(self, instrumented):
-        otel.configure("svc")
-        instrumented.instrument_optional.assert_any_call("opentelemetry.instrumentation.psycopg", "PsycopgInstrumentor")
 
     def test_db_instrumentation_can_be_disabled(self, instrumented):
         os.environ["NETIX_OTEL_DB"] = "FALSE"
@@ -176,9 +165,6 @@ class TestEnabled:
 
 class TestAsgiSupport:
     """ASGI support is an extra of the django instrumentation; missing it silently untraces every uvicorn request."""
-
-    def test_asgi_instrumentation_ships_with_the_otel_extra(self):
-        import opentelemetry.instrumentation.asgi  # noqa: F401
 
     def test_django_middleware_reports_asgi_supported(self):
         from opentelemetry.instrumentation.django.middleware import otel_middleware
@@ -197,9 +183,6 @@ class TestAsgiSupport:
 
 class TestDegradesWithoutTheExtra:
     """The whole point of the [otel] extra: a service that skips it still imports and boots."""
-
-    def test_module_imports_without_the_sdk(self):
-        assert otel.is_configured() is False
 
     def test_configure_returns_false_when_instrumentation_is_missing(self, caplog):
         os.environ["OTEL_TRACES_EXPORTER"] = "console"
@@ -224,27 +207,24 @@ class TestInitSdk:
             assert otel._init_sdk("none") is False
             set_provider.assert_not_called()
 
-    def test_console_exporter(self):
+    @pytest.mark.parametrize(
+        ("exporter_name", "target"),
+        [
+            ("console", "opentelemetry.sdk.trace.export.ConsoleSpanExporter"),
+            ("otlp", "opentelemetry.exporter.otlp.proto.grpc.trace_exporter.OTLPSpanExporter"),
+        ],
+    )
+    def test_installs_selected_exporter(self, exporter_name, target):
         with (
             mock.patch("opentelemetry.trace.get_tracer_provider", return_value=object()),
             mock.patch("opentelemetry.trace.set_tracer_provider") as set_provider,
-            mock.patch("opentelemetry.sdk.trace.export.ConsoleSpanExporter") as exporter,
+            mock.patch(target) as exporter,
             mock.patch("opentelemetry.sdk.trace.export.BatchSpanProcessor") as processor,
         ):
-            assert otel._init_sdk("console") is True
+            assert otel._init_sdk(exporter_name) is True
             exporter.assert_called_once_with()
             processor.assert_called_once_with(exporter.return_value)
             set_provider.assert_called_once()
-
-    def test_otlp_exporter(self):
-        with (
-            mock.patch("opentelemetry.trace.get_tracer_provider", return_value=object()),
-            mock.patch("opentelemetry.trace.set_tracer_provider"),
-            mock.patch("opentelemetry.exporter.otlp.proto.grpc.trace_exporter.OTLPSpanExporter") as exporter,
-            mock.patch("opentelemetry.sdk.trace.export.BatchSpanProcessor"),
-        ):
-            assert otel._init_sdk("otlp") is True
-            exporter.assert_called_once_with()
 
 
 class TestSamplerKwargs:

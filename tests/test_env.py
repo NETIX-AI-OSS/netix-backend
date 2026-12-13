@@ -20,10 +20,15 @@ from netix_backend.env import (
 )
 
 IMPORT_GUARD = (
-    "import sys; import netix_backend.env, netix_backend.http; "
+    "import sys; "
+    "import netix_backend.env, netix_backend.http, netix_backend.cloning, "
+    "netix_backend.database, netix_backend.django.database; "
+    "assert netix_backend.django.database.postgres_database is netix_backend.database.postgres_database; "
+    "assert netix_backend.cloning.org_key('a', 1) == 'nc1_a'; "
     "assert not [m for m in sys.modules if m.split('.')[0] == 'django'], sorted(sys.modules)"
 )
 
+# Includes "1": regression guard against `== "TRUE"` misreading ConfigMap "1" as False.
 TRUE_SPELLINGS = ("1", "TRUE", "true", "True", "yes", "YES", "on", "ON", " 1 ")
 FALSE_SPELLINGS = ("0", "FALSE", "false", "False", "no", "off", " 0 ")
 
@@ -38,12 +43,6 @@ def test_env_bool_accepts_the_spellings_the_configmaps_use(monkeypatch, value):
 def test_env_bool_rejects_falsey_spellings(monkeypatch, value):
     monkeypatch.setenv("FLAG", value)
     assert env_bool("FLAG", default=True) is False
-
-
-def test_env_bool_regression_configured_one_is_not_read_as_false(monkeypatch):
-    """Regression: the old `== "TRUE"` expression read the configured '1' as False."""
-    monkeypatch.setenv("NOTIFICATION_SVC_VERIFY_SSL", "1")
-    assert env_bool("NOTIFICATION_SVC_VERIFY_SSL") is True
 
 
 def test_env_bool_defaults_when_unset_or_empty(monkeypatch):
@@ -73,15 +72,15 @@ def test_parse_bool_handles_none():
     assert parse_bool("off", default=True) is False
 
 
-def test_env_bool_strict_returns_default_when_unset(monkeypatch):
-    monkeypatch.delenv("NOTIFICATIONS_ENABLED", raising=False)
-    assert env_bool_strict("NOTIFICATIONS_ENABLED", default=True) is True
-
-
-@pytest.mark.parametrize(("value", "expected"), [("YES", True), ("off", False)])
-def test_env_bool_strict_parses_known_values(monkeypatch, value, expected):
-    monkeypatch.setenv("NOTIFICATIONS_ENABLED", value)
-    assert env_bool_strict("NOTIFICATIONS_ENABLED", default=not expected) is expected
+@pytest.mark.parametrize(
+    ("value", "default", "expected"), [(None, True, True), ("YES", False, True), ("off", True, False)]
+)
+def test_env_bool_strict_parses_known_values_and_defaults(monkeypatch, value, default, expected):
+    if value is None:
+        monkeypatch.delenv("NOTIFICATIONS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("NOTIFICATIONS_ENABLED", value)
+    assert env_bool_strict("NOTIFICATIONS_ENABLED", default=default) is expected
 
 
 def test_env_bool_strict_logs_and_fails_open(monkeypatch, caplog):
@@ -164,26 +163,18 @@ def test_env_float_rejects_garbage(monkeypatch):
         env_float("BACKOFF", 0.5)
 
 
-def test_service_authorization_prefers_the_named_variable(monkeypatch):
-    monkeypatch.setenv("STATIC_SVC_AUTH", "static-token")
+def test_service_authorization_precedence_fallback_and_errors(monkeypatch):
     monkeypatch.setenv("USER_SVC_AUTH", "shared-token")
+    monkeypatch.setenv("STATIC_SVC_AUTH", "static-token")
     assert service_authorization("STATIC_SVC_AUTH") == "static-token"
 
+    monkeypatch.delenv("STATIC_SVC_AUTH")
+    assert service_authorization("STATIC_SVC_AUTH") == "shared-token"
 
-def test_service_authorization_falls_back_to_the_platform_token(monkeypatch):
-    monkeypatch.delenv("NOTIFICATION_SVC_AUTH", raising=False)
-    monkeypatch.setenv("USER_SVC_AUTH", "shared-token")
-    assert service_authorization("NOTIFICATION_SVC_AUTH") == "shared-token"
-
-
-def test_service_authorization_raises_rather_than_returning_empty(monkeypatch):
-    monkeypatch.delenv("STATIC_SVC_AUTH", raising=False)
     monkeypatch.setenv("USER_SVC_AUTH", "  ")
     with pytest.raises(ConfigurationError, match="STATIC_SVC_AUTH or USER_SVC_AUTH"):
         service_authorization("STATIC_SVC_AUTH")
 
-
-def test_service_authorization_without_a_fallback(monkeypatch):
     monkeypatch.setenv("USER_SVC_AUTH", "shared-token")
     monkeypatch.setenv("SCENARIO_AUTH", "scenario-token")
     assert service_authorization("SCENARIO_AUTH", fallback="") == "scenario-token"
@@ -192,7 +183,7 @@ def test_service_authorization_without_a_fallback(monkeypatch):
         service_authorization("SCENARIO_AUTH", fallback="")
 
 
-def test_env_and_http_import_without_pulling_in_django():
-    """Migrations and plain scripts import these modules, so nothing here may touch django at import time."""
+def test_framework_free_modules_import_without_pulling_in_django():
+    """Migrations, settings.py, and plain scripts import these modules before Django is configured."""
     environ = {key: value for key, value in os.environ.items() if key != "DJANGO_SETTINGS_MODULE"}
     subprocess.run([sys.executable, "-c", IMPORT_GUARD], check=True, env=environ)

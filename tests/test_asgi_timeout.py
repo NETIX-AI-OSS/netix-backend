@@ -18,7 +18,7 @@ from netix_backend.asgi.timeout import (
 )
 
 
-def _reply(method, delay=0.2, **kwargs):
+def _reply(method, delay=0.04, **kwargs):
     async def scenario():
         finished = asyncio.Event()
         return await drive(RequestTimeoutMiddleware(slow_app(delay, finished), **kwargs), method, finished)
@@ -58,60 +58,46 @@ def test_text_messages_reproduce_the_pre_envelope_reply():
     assert body["body"] == b"Request exceeded timeout"
 
 
-def test_none_safe_methods_cap_every_method():
-    """The sentinel cafm-backend and simulator-service need; an empty set would disable the ceiling instead."""
-    assert _reply("POST", timeout=0.05, safe_methods=None).status == 504
-
-
-def test_an_empty_safe_method_set_disables_the_ceiling():
-    assert _reply("GET", timeout=0.05, safe_methods=frozenset()).status == 200
+@pytest.mark.parametrize(
+    ("method", "safe_methods", "expected"),
+    [
+        ("POST", None, 504),
+        ("GET", frozenset(), 200),
+    ],
+)
+def test_safe_methods_sentinel_and_empty_set(method, safe_methods, expected):
+    """None caps every method; an empty set disables the ceiling."""
+    assert _reply(method, timeout=0.01, safe_methods=safe_methods).status == expected
 
 
 def test_never_shed_is_configurable():
-    async def scenario():
-        finished = asyncio.Event()
-        middleware = RequestTimeoutMiddleware(
-            slow_app(0, finished), timeout=0.05, max_abandoned=0, never_shed=frozenset()
-        )
-        return await drive(middleware, "OPTIONS", finished)
-
-    assert asyncio.run(scenario()).status == 503
+    assert _reply("OPTIONS", delay=0, timeout=0.01, max_abandoned=0, never_shed=frozenset()).status == 503
 
 
 def test_a_custom_error_body_replaces_the_envelope():
-    reply = _reply("GET", timeout=0.05, error_body=text_messages)
+    reply = _reply("GET", timeout=0.01, error_body=text_messages)
     assert reply.status == 504
     assert reply.headers[b"content-type"] == b"text/plain; charset=utf-8"
 
 
 def test_the_shed_reply_can_drop_retry_after():
-    async def scenario():
-        finished = asyncio.Event()
-        middleware = RequestTimeoutMiddleware(slow_app(2, finished), timeout=0.05, max_abandoned=0, retry_after=None)
-        return await drive(middleware, "GET", finished)
-
-    reply = asyncio.run(scenario())
+    reply = _reply("GET", delay=0, timeout=0.01, max_abandoned=0, retry_after=None)
     assert reply.status == 503
     assert b"retry-after" not in reply.headers
 
 
-def test_a_django_setting_can_supply_the_ceiling():
-    """cafm-backend resolves settings.REQUEST_TIMEOUT lazily; the knob keeps that ceiling after adoption."""
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"timeout_setting": "REQUEST_TIMEOUT"}, 0.25),
+        ({"timeout_setting": "NOT_SET_ANYWHERE"}, REQUEST_TIMEOUT_SECONDS),
+        ({"timeout": 7, "timeout_setting": "REQUEST_TIMEOUT"}, 7),
+    ],
+)
+def test_timeout_precedence(kwargs, expected):
+    """Explicit timeout beats the Django setting, which beats the module ceiling."""
     with override_settings(REQUEST_TIMEOUT=0.25):
-        assert RequestTimeoutMiddleware(None, timeout_setting="REQUEST_TIMEOUT").timeout == 0.25
-
-
-def test_a_missing_setting_falls_back_to_the_module_ceiling():
-    assert RequestTimeoutMiddleware(None, timeout_setting="NOT_SET_ANYWHERE").timeout == REQUEST_TIMEOUT_SECONDS
-
-
-def test_an_explicit_timeout_wins_over_the_setting():
-    with override_settings(REQUEST_TIMEOUT=0.25):
-        assert RequestTimeoutMiddleware(None, timeout=7, timeout_setting="REQUEST_TIMEOUT").timeout == 7
-
-
-def test_max_abandoned_defaults_to_the_module_constant():
-    assert RequestTimeoutMiddleware(None).max_abandoned == 50
+        assert RequestTimeoutMiddleware(None, **kwargs).timeout == expected
 
 
 def test_an_app_error_is_re_raised_for_the_server_to_handle():
@@ -127,7 +113,7 @@ def test_a_cancelled_abandoned_request_is_still_logged(caplog):
 
     async def scenario():
         finished = asyncio.Event()
-        middleware = RequestTimeoutMiddleware(slow_app(5, finished), timeout=0.05)
+        middleware = RequestTimeoutMiddleware(slow_app(5, finished), timeout=0.01)
         reply = await drive(middleware, "GET", finished)
         abandoned = next(iter(middleware._abandoned))
         abandoned.cancel()

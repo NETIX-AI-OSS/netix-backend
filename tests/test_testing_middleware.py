@@ -29,29 +29,32 @@ def make_request(**meta: str) -> Any:
     return RequestFactory().get("/api/widgets/", **meta)
 
 
-class TestConfiguredIdentity:
-    def test_defaults_to_the_minimal_identity(self) -> None:
-        assert configured_identity() == testing.DEFAULT_ENVOY_IDENTITY
+@pytest.fixture
+def stub_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
+    import envoy_pyauth.middleware as envoy_middleware
 
-    @override_settings(NETIX_TEST_ENVOY_IDENTITY=CAFM_IDENTITY)
-    def test_reads_the_setting(self) -> None:
-        assert configured_identity()["permissions"] == ["quotation-delete"]
+    monkeypatch.setattr(envoy_middleware, "_resolve", lambda header: {"organization": 7, "permissions": []})
 
-    @override_settings(NETIX_TEST_ENVOY_IDENTITY=CAFM_IDENTITY)
-    def test_returns_an_isolated_copy(self) -> None:
-        configured_identity()["permissions"].append("stowaway")
+
+def test_configured_helpers_defaults_overrides_and_isolation() -> None:
+    assert configured_identity() == testing.DEFAULT_ENVOY_IDENTITY
+    assert configured_bearer() == testing.DEFAULT_TEST_BEARER
+    assert configured_header_guard() is True
+
+    with override_settings(
+        NETIX_TEST_ENVOY_IDENTITY=CAFM_IDENTITY,
+        NETIX_TEST_ENVOY_BEARER="Bearer asset-service-test-platform",
+        NETIX_TEST_ENVOY_HEADER_GUARD=False,
+    ):
+        copy = configured_identity()
+        assert copy["permissions"] == ["quotation-delete"]
+        copy["permissions"].append("stowaway")
         assert CAFM_IDENTITY["permissions"] == ["quotation-delete"]
-
-    @override_settings(NETIX_TEST_ENVOY_IDENTITY={"organization": 3})
-    def test_an_identity_without_permissions_still_gets_a_list(self) -> None:
-        assert configured_identity() == {"organization": 3, "permissions": []}
-
-    def test_the_bearer_defaults_to_the_library_token(self) -> None:
-        assert configured_bearer() == testing.DEFAULT_TEST_BEARER
-
-    @override_settings(NETIX_TEST_ENVOY_BEARER="Bearer asset-service-test-platform")
-    def test_the_bearer_is_per_repo(self) -> None:
         assert configured_bearer() == "Bearer asset-service-test-platform"
+        assert configured_header_guard() is False
+
+    with override_settings(NETIX_TEST_ENVOY_IDENTITY={"organization": 3}):
+        assert configured_identity() == {"organization": 3, "permissions": []}
 
 
 class TestEnvoyTestAuthorizationMiddleware:
@@ -63,51 +66,29 @@ class TestEnvoyTestAuthorizationMiddleware:
         assert request.META["HTTP_AUTHORIZATION"] == testing.DEFAULT_TEST_BEARER
         assert request.envoy == CAFM_IDENTITY
 
-    def test_a_request_that_brings_its_own_credential_is_resolved_for_real(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_request_that_brings_its_own_credential_is_resolved_for_real(self, stub_resolver: None) -> None:
         # update-service and stormbreaker use META.setdefault with no guard, so their denial tests pass vacuously.
-        import envoy_pyauth.middleware as envoy_middleware
-
-        monkeypatch.setattr(envoy_middleware, "_resolve", lambda header: {"organization": 7, "permissions": []})
         request = make_request(HTTP_AUTHORIZATION="Bearer someone-elses-token")
         EnvoyTestAuthorizationMiddleware(lambda _request: None).process_view(request, view, (), {})
         assert request.envoy == {"organization": 7, "permissions": []}
         assert request.META["HTTP_AUTHORIZATION"] == "Bearer someone-elses-token"
 
-    def test_the_guard_can_be_turned_off_for_the_two_repos_that_never_had_it(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import envoy_pyauth.middleware as envoy_middleware
-
-        monkeypatch.setattr(envoy_middleware, "_resolve", lambda header: {"organization": 7, "permissions": []})
-
+    @pytest.mark.parametrize("via_setting", [False, True])
+    def test_header_guard_can_be_disabled_by_subclass_or_setting(self, stub_resolver: None, via_setting: bool) -> None:
         class UnguardedMiddleware(EnvoyTestAuthorizationMiddleware):
             header_guard = False
 
+        mw_cls = EnvoyTestAuthorizationMiddleware if via_setting else UnguardedMiddleware
+        overrides: dict[str, Any] = (
+            {"NETIX_TEST_ENVOY_HEADER_GUARD": False, "NETIX_TEST_ENVOY_IDENTITY": CAFM_IDENTITY} if via_setting else {}
+        )
+        expected = CAFM_IDENTITY if via_setting else testing.DEFAULT_ENVOY_IDENTITY
         request = make_request(HTTP_AUTHORIZATION="Bearer someone-elses-token")
-        UnguardedMiddleware(lambda _request: None).process_view(request, view, (), {})
-        assert request.envoy == testing.DEFAULT_ENVOY_IDENTITY
-
-
-class TestHeaderGuardSetting:
-    def test_the_guard_is_on_unless_a_repo_turns_it_off(self) -> None:
-        assert configured_header_guard() is True
-
-    @override_settings(NETIX_TEST_ENVOY_HEADER_GUARD=False)
-    def test_the_setting_turns_it_off(self) -> None:
-        assert configured_header_guard() is False
-
-    @override_settings(NETIX_TEST_ENVOY_HEADER_GUARD=False, NETIX_TEST_ENVOY_IDENTITY=CAFM_IDENTITY)
-    def test_the_setting_replaces_the_header_guard_false_subclass(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # update-service and stormbreaker ship app/test_auth_middleware.py for nothing but this one attribute.
-        import envoy_pyauth.middleware as envoy_middleware
-
-        monkeypatch.setattr(envoy_middleware, "_resolve", lambda header: {"organization": 7, "permissions": []})
-        request = make_request(HTTP_AUTHORIZATION="Bearer someone-elses-token")
-        EnvoyTestAuthorizationMiddleware(lambda _request: None).process_view(request, view, (), {})
-        assert request.envoy == CAFM_IDENTITY
-        assert request.META["HTTP_AUTHORIZATION"] == testing.DEFAULT_TEST_BEARER
+        with override_settings(**overrides):
+            mw_cls(lambda _request: None).process_view(request, view, (), {})
+        assert request.envoy == expected
+        if via_setting:
+            assert request.META["HTTP_AUTHORIZATION"] == testing.DEFAULT_TEST_BEARER
 
 
 class TestExplicitEnvoyIdentityMiddleware:
@@ -124,10 +105,8 @@ class TestThroughTheRealStack:
     def widget(self, db: Any) -> ScopedWidget:
         return ScopedWidget.objects.create(label="listed", organization_id=7)
 
-    def test_an_unidentified_request_reaches_no_rows(self, widget: ScopedWidget) -> None:
+    def test_unidentified_sees_nothing_and_swapped_middleware_authenticates(self, widget: ScopedWidget) -> None:
         assert APIClient().get("/api/widgets/").json()["results"] == []
-
-    def test_the_swapped_middleware_authenticates_every_client_request(self, widget: ScopedWidget) -> None:
         middleware = testing.swap_auth_middleware(
             ["django.middleware.common.CommonMiddleware", testing.ENVOY_MIDDLEWARE_PATH],
             testing.EXPLICIT_MIDDLEWARE_PATH,

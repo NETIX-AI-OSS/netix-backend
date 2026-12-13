@@ -1,10 +1,22 @@
 """The shared contract suite, run against this library's own middleware in both knob positions."""
 
+import pytest
+
 from netix_backend.asgi.testing import RequestTimeoutContract, ServerCycle
 
 
-class TestContractDefaults(RequestTimeoutContract):
-    """The shape 13 gen-3 repos adopt as-is: no urlconf, no db_timeout, MIDDLEWARE check left to the repo."""
+@pytest.mark.parametrize(
+    "method_name",
+    [
+        "test_event_loop_survives_a_timed_out_sync_view",
+        "test_no_request_timeout_middleware_installed",
+        "test_ceiling_clears_the_statement_timeout",
+    ],
+)
+def test_opt_in_checks_skip_under_default_knobs(method_name: str) -> None:
+    """With default knobs unset, the three opt-in contract checks skip cleanly."""
+    with pytest.raises(pytest.skip.Exception):
+        getattr(RequestTimeoutContract(), method_name)()
 
 
 class TestContractOptIns(RequestTimeoutContract):

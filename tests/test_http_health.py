@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from netix_backend.http import health
 
 
@@ -24,22 +26,17 @@ async def _call(app, scope, recorder):
     await app(scope, recorder.receive, recorder.send)
 
 
-async def test_healthz_asgi_answers_without_touching_the_app():
+@pytest.mark.parametrize("path", ["/healthz/", "/healthz"])
+async def test_healthz_asgi_answers_without_touching_the_app(path):
     recorder = _Recorder()
     app = health.healthz_asgi(recorder.app)
-    await _call(app, {"type": "http", "path": "/healthz/"}, recorder)
+    await _call(app, {"type": "http", "path": path}, recorder)
     start, body = recorder.messages
     assert start["status"] == 200
     assert (b"content-type", b"application/json") in start["headers"]
     assert (b"content-length", b"16") in start["headers"]
     assert json.loads(body["body"]) == {"status": "ok"}
     assert recorder.forwarded == []
-
-
-async def test_healthz_asgi_accepts_the_unslashed_form():
-    recorder = _Recorder()
-    await _call(health.healthz_asgi(recorder.app), {"type": "http", "path": "/healthz"}, recorder)
-    assert recorder.messages and recorder.forwarded == []
 
 
 async def test_healthz_asgi_forwards_everything_else():
