@@ -157,10 +157,12 @@ class TestEnabled:
     def test_db_instrumentation_can_be_disabled(self, instrumented):
         os.environ["NETIX_OTEL_DB"] = "FALSE"
         otel.configure("svc")
-        modules = [call.args[0] for call in instrumented.instrument_optional.call_args_list]
+        calls = [call.args for call in instrumented.instrument_optional.call_args_list]
+        modules = [module for module, _ in calls]
         assert "opentelemetry.instrumentation.psycopg" not in modules
         assert "opentelemetry.instrumentation.redis" in modules
-        assert "opentelemetry.instrumentation.httpx" in modules
+        assert ("opentelemetry.instrumentation.httpx", "HTTPX2ClientInstrumentor") in calls
+        assert ("opentelemetry.instrumentation.httpx", "HTTPXClientInstrumentor") in calls
 
 
 class TestAsgiSupport:

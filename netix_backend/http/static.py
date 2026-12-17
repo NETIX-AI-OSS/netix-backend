@@ -10,7 +10,7 @@ from datetime import date, datetime
 from http import HTTPStatus
 from typing import Any
 
-import httpx
+import httpx2
 
 from netix_backend.discovery import service_url
 from netix_backend.env import env_bool, env_float, env_str, service_authorization
@@ -45,27 +45,27 @@ class StaticFileExpired(StaticServiceError):
 def build_static_client(
     *,
     timeout: float | None = None,
-    transport: httpx.BaseTransport | None = None,
-) -> httpx.Client:
-    """httpx client for static-service, authenticated with this pod's own service credential."""
+    transport: httpx2.BaseTransport | None = None,
+) -> httpx2.Client:
+    """httpx2 client for static-service, authenticated with this pod's own service credential."""
     seconds = env_float("STATIC_SVC_TIMEOUT", DEFAULT_TIMEOUT_SECONDS) if timeout is None else timeout
     if transport is None:
         # retries=0: the helpers own the retry loop, and a retrying transport under it would square the attempts.
         transport = RetryTransport(retries=0, verify=env_bool("STATIC_SVC_VERIFY_SSL"))
-    return httpx.Client(
+    return httpx2.Client(
         base_url=service_url("static-service") or env_str("STATIC_SVC_URL", required=True),
         headers={"Authorization": service_authorization("STATIC_SVC_AUTH")},
-        timeout=httpx.Timeout(seconds),
+        timeout=httpx2.Timeout(seconds),
         transport=transport,
     )
 
 
 @contextmanager
 def _client_context(
-    client: httpx.Client | None,
+    client: httpx2.Client | None,
     timeout: float | None,
-    transport: httpx.BaseTransport | None,
-) -> Iterator[httpx.Client]:
+    transport: httpx2.BaseTransport | None,
+) -> Iterator[httpx2.Client]:
     if client is not None:
         yield client
         return
@@ -84,7 +84,9 @@ def _attempts(retries: int | None) -> int:
     return (default_retries() if retries is None else retries) + 1
 
 
-def _attempt(call: Callable[[], httpx.Response], what: str) -> tuple[httpx.Response | None, StaticServiceError | None]:
+def _attempt(
+    call: Callable[[], httpx2.Response], what: str
+) -> tuple[httpx2.Response | None, StaticServiceError | None]:
     """Run one request, turning a transient transport failure into the error type callers are told to catch."""
     try:
         return call(), None
@@ -92,7 +94,7 @@ def _attempt(call: Callable[[], httpx.Response], what: str) -> tuple[httpx.Respo
         return None, StaticServiceError(f"static-service {what} could not reach the service: {exc!r}")
 
 
-def _upload_payload(response: httpx.Response) -> StaticFilePayload:
+def _upload_payload(response: httpx2.Response) -> StaticFilePayload:
     payload: StaticFilePayload = response.json()
     if not payload.get("link"):
         raise StaticServiceError(f"static-service upload response carries no 'link': {payload!r}")
@@ -110,8 +112,8 @@ def static_upload(
     description: str | None = None,
     timeout: float | None = None,
     retries: int | None = None,
-    client: httpx.Client | None = None,
-    transport: httpx.BaseTransport | None = None,
+    client: httpx2.Client | None = None,
+    transport: httpx2.BaseTransport | None = None,
 ) -> StaticFilePayload:
     """Upload to ``/api/static/`` and return the file payload; *retention_date* is what the purge job later honours."""
     data = {"name": name, "mime": mime, "retention_date": _iso(retention_date)}
@@ -153,9 +155,9 @@ def _fetch(
     *,
     timeout: float | None,
     retries: int | None,
-    client: httpx.Client | None,
-    transport: httpx.BaseTransport | None,
-) -> httpx.Response:
+    client: httpx2.Client | None,
+    transport: httpx2.BaseTransport | None,
+) -> httpx2.Response:
     attempts = _attempts(retries)
     backoff = default_backoff()
     last_error: StaticServiceError | None = None
@@ -184,8 +186,8 @@ def static_fetch(
     *,
     timeout: float | None = None,
     retries: int | None = None,
-    client: httpx.Client | None = None,
-    transport: httpx.BaseTransport | None = None,
+    client: httpx2.Client | None = None,
+    transport: httpx2.BaseTransport | None = None,
 ) -> bytes:
     """Download the bytes at *link*; a 404 raises :class:`StaticFileExpired` rather than being retried like a 5xx."""
     return _fetch(link, timeout=timeout, retries=retries, client=client, transport=transport).content
@@ -196,8 +198,8 @@ def static_fetch_text(
     *,
     timeout: float | None = None,
     retries: int | None = None,
-    client: httpx.Client | None = None,
-    transport: httpx.BaseTransport | None = None,
+    client: httpx2.Client | None = None,
+    transport: httpx2.BaseTransport | None = None,
 ) -> str:
     """Download the body at *link* decoded with the response charset."""
     return _fetch(link, timeout=timeout, retries=retries, client=client, transport=transport).text

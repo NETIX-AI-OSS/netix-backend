@@ -1,5 +1,32 @@
 # Changelog
 
+## v2.0.0: unreleased
+
+### Changed (breaking)
+
+- **The HTTP layer moves from `httpx` to `httpx2`.** openapi-python-client 0.30 generates clients on `httpx2`, and
+  `httpx` and `httpx2` objects do not mix: an `httpx.Timeout` handed to an `httpx2` client raises `TypeError`, and an
+  `httpx.MockTransport` behind one fails `assert isinstance(response.stream, SyncByteStream)`. `RetryTransport`,
+  `AsyncRetryTransport`, `RetryTransportWrapper`, `build_client`, `request_with_retry`, `post_with_retry` and the
+  static-service helpers now take and return `httpx2` types, and `RETRYABLE_EXC` holds `httpx2` exceptions. Names and
+  signatures are unchanged.
+- **TLS verification uses the OS trust store.** `httpx2` verifies through `truststore` instead of `certifi`;
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` still win. Every NETIX runtime image already installs `ca-certificates`.
+- **`[otel]` needs `opentelemetry-instrumentation-httpx>=0.67b1`** and instruments both `httpx2` (inter-service
+  clients) and `httpx` (third-party SDKs such as litellm, anthropic and Stripe).
+
+### Changed
+
+- **`block_http` guards `httpx2` and, when installed, `httpx`**, so an unmocked third-party SDK call fails the test
+  too.
+
+### Consumer follow-ups
+
+- Every consumer moving to v2.0.0 bumps `openapi-python-client` to `>=0.30,<0.31`, replaces its `httpx` runtime
+  dependency with `httpx2`, and builds every object it passes to a generated client or to this library from `httpx2`
+  (`Timeout`, `Client`, `MockTransport`, `Response`, exceptions in `except` clauses). Objects passed to a third-party
+  SDK stay `httpx`.
+
 ## v1.8.0: unreleased
 
 ### Fixed
