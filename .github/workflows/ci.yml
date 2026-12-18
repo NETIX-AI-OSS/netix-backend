@@ -19,7 +19,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           version: '0.13.13'
-          enable-cache: true
+          enable-cache: ${{ runner.environment == 'github-hosted' }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
