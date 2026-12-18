@@ -93,7 +93,7 @@ def _put(configuration: tuple[str, str, dict[str, str]], timeout: float) -> None
         headers={"Content-Type": "application/json", TOKEN_HEADER: token},
         method="PUT",
     )
-    # The URL is operator-configured, and stdlib urllib keeps httpx out of the asgi/wsgi import path.
+    # The URL is operator-configured, and stdlib urllib keeps httpx2 out of the asgi/wsgi import path.
     with urlopen(request, timeout=timeout) as response:
         if not 200 <= response.status < 300:
             raise OSError(f"update-service returned HTTP {response.status}")

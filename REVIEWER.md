@@ -1,7 +1,7 @@
 # Review guide: netix-backend
 
 ## What this is
-Public Python library (`netix_backend` plus the `prospector_profile_netix` lint profile) that every NETIX Django backend installs as a pinned git tag: tenant-scoped `BaseViewSet` mixins, abstract soft-delete models, the error envelope handler, ASGI wrappers, httpx retry/client factories, env parsing, Sentry/OTel bootstrap and a pytest plugin. No service, no migrations.
+Public Python library (`netix_backend` plus the `prospector_profile_netix` lint profile) that every NETIX Django backend installs as a pinned git tag: tenant-scoped `BaseViewSet` mixins, abstract soft-delete models, the error envelope handler, ASGI wrappers, httpx2 retry/client factories, env parsing, Sentry/OTel bootstrap and a pytest plugin. No service, no migrations.
 A bug ships to the whole fleet on the next pin bump. Worst failures: a loosened tenant scope, a changed default, a field change that forces migrations everywhere, an import that breaks consumers without an extra.
 
 ## Map

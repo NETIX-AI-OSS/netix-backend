@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from django.core.cache import cache
 from django.test import override_settings
@@ -118,44 +119,56 @@ class TestNetixEnvoyIdentity:
 class TestBlockHttp:
     def test_sync_call_is_refused_with_actionable_message(self, monkeypatch: pytest.MonkeyPatch) -> None:
         block_http(monkeypatch)
-        request = httpx.Request("GET", "http://user-management.backend:8001/auth/me/")
+        request = httpx2.Request("GET", "http://user-management.backend:8001/auth/me/")
         with pytest.raises(UnmockedHTTPCall, match="GET http://user-management.backend:8001/auth/me/") as exc_info:
-            httpx.HTTPTransport().handle_request(request)
+            httpx2.HTTPTransport().handle_request(request)
         assert "MockTransport" in str(exc_info.value)
+
+    def test_a_third_party_httpx_call_is_refused_too(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        httpx = pytest.importorskip("httpx")
+        block_http(monkeypatch)
+        with pytest.raises(UnmockedHTTPCall, match="GET https://api.example.invalid/v1"):
+            httpx.HTTPTransport().handle_request(httpx.Request("GET", "https://api.example.invalid/v1"))
+
+    def test_a_service_without_httpx_still_gets_the_httpx2_guard(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(sys.modules, "httpx", None)
+        block_http(monkeypatch)
+        with pytest.raises(UnmockedHTTPCall):
+            httpx2.HTTPTransport().handle_request(httpx2.Request("GET", "http://x.invalid/"))
 
     async def test_an_async_call_is_refused_too(self, monkeypatch: pytest.MonkeyPatch) -> None:
         block_http(monkeypatch)
-        request = httpx.Request("POST", "http://static-service.backend/upload/")
+        request = httpx2.Request("POST", "http://static-service.backend/upload/")
         with pytest.raises(UnmockedHTTPCall, match="Unmocked async HTTP call"):
-            await httpx.AsyncHTTPTransport().handle_async_request(request)
+            await httpx2.AsyncHTTPTransport().handle_async_request(request)
 
     def test_allowlist_permits_listed_host_and_blocks_others(self, monkeypatch: pytest.MonkeyPatch) -> None:
         seen: list[str] = []
 
-        def fake(transport: Any, request: Any) -> httpx.Response:
+        def fake(transport: Any, request: Any) -> httpx2.Response:
             seen.append(str(request.url))
-            return httpx.Response(200, request=request)
+            return httpx2.Response(200, request=request)
 
-        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fake)
+        monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", fake)
         block_http(monkeypatch, allow=("allowed.invalid",))
-        response = httpx.HTTPTransport().handle_request(httpx.Request("GET", "http://allowed.invalid/ping"))
+        response = httpx2.HTTPTransport().handle_request(httpx2.Request("GET", "http://allowed.invalid/ping"))
         assert response.status_code == 200 and seen == ["http://allowed.invalid/ping"]
         with pytest.raises(UnmockedHTTPCall):
-            httpx.HTTPTransport().handle_request(httpx.Request("GET", "http://other.invalid/ping"))
+            httpx2.HTTPTransport().handle_request(httpx2.Request("GET", "http://other.invalid/ping"))
 
     async def test_an_allowed_url_reaches_the_async_transport_underneath(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        async def fake(transport: Any, request: Any) -> httpx.Response:
-            return httpx.Response(204, request=request)
+        async def fake(transport: Any, request: Any) -> httpx2.Response:
+            return httpx2.Response(204, request=request)
 
-        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fake)
+        monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", fake)
         block_http(monkeypatch, allow=("allowed.invalid",))
-        request = httpx.Request("GET", "http://allowed.invalid/ping")
-        response = await httpx.AsyncHTTPTransport().handle_async_request(request)
+        request = httpx2.Request("GET", "http://allowed.invalid/ping")
+        response = await httpx2.AsyncHTTPTransport().handle_async_request(request)
         assert response.status_code == 204
 
     def test_the_fixture_installs_the_guard(self, no_unmocked_http: None) -> None:
         with pytest.raises(UnmockedHTTPCall):
-            httpx.HTTPTransport().handle_request(httpx.Request("GET", "http://x.invalid/"))
+            httpx2.HTTPTransport().handle_request(httpx2.Request("GET", "http://x.invalid/"))
 
 
 class TestClearEnvoyCache:

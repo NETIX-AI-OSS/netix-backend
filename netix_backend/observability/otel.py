@@ -84,6 +84,8 @@ def configure(service_name: str | None = None) -> bool:
         _instrument_optional("opentelemetry.instrumentation.psycopg", "PsycopgInstrumentor")
 
     _instrument_optional("opentelemetry.instrumentation.redis", "RedisInstrumentor")
+    # Inter-service clients run on httpx2; third-party SDKs (LLM clients, Stripe) still run on httpx.
+    _instrument_optional("opentelemetry.instrumentation.httpx", "HTTPX2ClientInstrumentor")
     _instrument_optional("opentelemetry.instrumentation.httpx", "HTTPXClientInstrumentor")
 
     correlate = _truthy("OTEL_PYTHON_LOG_CORRELATION")

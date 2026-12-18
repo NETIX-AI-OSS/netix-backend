@@ -7,13 +7,13 @@ from collections.abc import Sequence
 from functools import partial
 from typing import Any
 
-import httpx
+import httpx2
 
 from netix_backend.discovery import service_url
 from netix_backend.env import ConfigurationError, env_first, parse_bool, service_authorization
 from netix_backend.http.retry import AsyncRetryTransport, RetryTransport
 
-DEFAULT_LIMITS = httpx.Limits(max_connections=20, max_keepalive_connections=10)
+DEFAULT_LIMITS = httpx2.Limits(max_connections=20, max_keepalive_connections=10)
 POOL_ACQUIRE_TIMEOUT = 5.0
 DEFAULT_ACCEPT = "application/json"
 
@@ -69,7 +69,7 @@ def _construct_client(
     keys: dict[str, tuple[str, ...]],
     authorization: bool,
     extra_headers: dict[str, str] | None,
-    limits: httpx.Limits,
+    limits: httpx2.Limits,
     pool_timeout: float,
     retries: int | None,
 ) -> Any:
@@ -80,7 +80,7 @@ def _construct_client(
     auth = service_authorization(*keys["auth"]) if authorization else None
     headers = build_headers(accept=accept, authorization=auth, extra=extra_headers)
     # Explicit pool timeout: a saturated shared pool must not make callers wait the full read timeout.
-    timeout = httpx.Timeout(timeout_seconds, pool=pool_timeout)
+    timeout = httpx2.Timeout(timeout_seconds, pool=pool_timeout)
 
     # One transport shared with the eager sync client below, instead of built and discarded.
     transport = RetryTransport(retries=retries, limits=limits, verify=verify_ssl)
@@ -95,7 +95,7 @@ def _construct_client(
     )
     if hasattr(client, "set_httpx_client"):
         client.set_httpx_client(
-            httpx.Client(
+            httpx2.Client(
                 base_url=base_url,
                 headers=headers,
                 timeout=timeout,
@@ -106,7 +106,7 @@ def _construct_client(
         )
     if hasattr(client, "set_async_httpx_client"):
         client.set_async_httpx_client(
-            httpx.AsyncClient(
+            httpx2.AsyncClient(
                 base_url=base_url,
                 headers=headers,
                 timeout=timeout,
@@ -132,7 +132,7 @@ def build_client(
     authorization: bool = True,
     extra_headers: dict[str, str] | None = None,
     cache: bool = True,
-    limits: httpx.Limits = DEFAULT_LIMITS,
+    limits: httpx2.Limits = DEFAULT_LIMITS,
     pool_timeout: float = POOL_ACQUIRE_TIMEOUT,
     retries: int | None = None,
 ) -> Any:
@@ -173,7 +173,7 @@ def build_client(
     with _client_cache_lock:
         client = _client_cache.get(cache_key)
         if client is None:
-            # httpx clients are thread-safe for concurrent requests, so one per process is sound.
+            # httpx2 clients are thread-safe for concurrent requests, so one per process is sound.
             client = build()
             _client_cache[cache_key] = client
     return client

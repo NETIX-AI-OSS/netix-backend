@@ -1,4 +1,4 @@
-"""Shared httpx retry policy: transports, one-shot helpers and the fleet-wide defaults."""
+"""Shared httpx2 retry policy: transports, one-shot helpers and the fleet-wide defaults."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from email.utils import parsedate_to_datetime
 from http import HTTPStatus
 from typing import Any
 
-import httpx
+import httpx2
 
 from netix_backend.env import env_float, env_int
 
@@ -31,10 +31,10 @@ RETRYABLE_STATUS = frozenset({HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_MANY_RE
 IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # NetworkError + TimeoutException subsume every connect/read/write/pool leaf class; never enumerate leaves.
-RETRYABLE_EXC = (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError)
+RETRYABLE_EXC = (httpx2.NetworkError, httpx2.TimeoutException, httpx2.RemoteProtocolError)
 
-SyncSend = Callable[[httpx.Request], httpx.Response]
-AsyncSend = Callable[[httpx.Request], Awaitable[httpx.Response]]
+SyncSend = Callable[[httpx2.Request], httpx2.Response]
+AsyncSend = Callable[[httpx2.Request], Awaitable[httpx2.Response]]
 
 _bound_settings: dict[str, float] = {}
 
@@ -92,7 +92,7 @@ def jittered_backoff(backoff_factor: float, attempt: int) -> float:
 
 
 def parse_retry_after_seconds(
-    response: httpx.Response,
+    response: httpx2.Response,
     *,
     max_retry_after: float = MAX_RETRY_AFTER_SECONDS,
 ) -> float | None:
@@ -112,7 +112,7 @@ def parse_retry_after_seconds(
     return min(max(delay, 0.0), max_retry_after)
 
 
-def _log_target(url: httpx.URL) -> str:
+def _log_target(url: httpx2.URL) -> str:
     """Return ``origin + path`` for logging, dropping the query string so tokens never reach the log."""
     return str(url.copy_with(query=None, fragment=None))
 
@@ -138,20 +138,20 @@ class _RetryPolicy:
         self.retry_non_idempotent = retry_non_idempotent
         self.max_retry_after = max_retry_after
 
-    def _should_retry(self, request: httpx.Request, response: httpx.Response) -> bool:
+    def _should_retry(self, request: httpx2.Request, response: httpx2.Response) -> bool:
         return should_retry_status(
             request.method,
             response.status_code,
             retry_non_idempotent=self.retry_non_idempotent,
         )
 
-    def _status_delay(self, response: httpx.Response, attempt: int) -> float:
+    def _status_delay(self, response: httpx2.Response, attempt: int) -> float:
         retry_after = parse_retry_after_seconds(response, max_retry_after=self.max_retry_after)
         if retry_after is not None:
             return retry_after
         return jittered_backoff(self.backoff_factor, attempt)
 
-    def _log_status_retry(self, request: httpx.Request, response: httpx.Response, delay: float, attempt: int) -> None:
+    def _log_status_retry(self, request: httpx2.Request, response: httpx2.Response, delay: float, attempt: int) -> None:
         logger.warning(
             "Request to %s returned status %s; retrying in %.2fs (%s/%s)",
             _log_target(request.url),
@@ -161,7 +161,7 @@ class _RetryPolicy:
             self.retries,
         )
 
-    def _log_exception_retry(self, request: httpx.Request, exc: Exception, delay: float, attempt: int) -> None:
+    def _log_exception_retry(self, request: httpx2.Request, exc: Exception, delay: float, attempt: int) -> None:
         logger.warning(
             "Request to %s failed with %s; retrying in %.2fs (%s/%s)",
             _log_target(request.url),
@@ -171,7 +171,7 @@ class _RetryPolicy:
             self.retries,
         )
 
-    def _log_status_exhausted(self, request: httpx.Request, response: httpx.Response, attempts: int) -> None:
+    def _log_status_exhausted(self, request: httpx2.Request, response: httpx2.Response, attempts: int) -> None:
         logger.error(
             "Request to %s still returned status %s after %s attempt(s)",
             _log_target(request.url),
@@ -179,7 +179,7 @@ class _RetryPolicy:
             attempts,
         )
 
-    def _log_exception_exhausted(self, request: httpx.Request, exc: Exception, attempts: int) -> None:
+    def _log_exception_exhausted(self, request: httpx2.Request, exc: Exception, attempts: int) -> None:
         logger.error(
             "Request to %s failed with %s after %s attempt(s)",
             _log_target(request.url),
@@ -187,7 +187,7 @@ class _RetryPolicy:
             attempts,
         )
 
-    def _send_with_retries(self, request: httpx.Request, send: SyncSend) -> httpx.Response:
+    def _send_with_retries(self, request: httpx2.Request, send: SyncSend) -> httpx2.Response:
         """Drive *send* until it succeeds or the retry budget is spent; shared by the transport and the wrapper."""
         attempt = 0
         while True:
@@ -212,7 +212,7 @@ class _RetryPolicy:
             time.sleep(delay)
             attempt += 1
 
-    async def _asend_with_retries(self, request: httpx.Request, send: AsyncSend) -> httpx.Response:
+    async def _asend_with_retries(self, request: httpx2.Request, send: AsyncSend) -> httpx2.Response:
         """Async twin of :meth:`_send_with_retries`."""
         attempt = 0
         while True:
@@ -238,8 +238,8 @@ class _RetryPolicy:
             attempt += 1
 
 
-class RetryTransport(_RetryPolicy, httpx.HTTPTransport):
-    """httpx transport retrying transient network errors and retryable statuses."""
+class RetryTransport(_RetryPolicy, httpx2.HTTPTransport):
+    """httpx2 transport retrying transient network errors and retryable statuses."""
 
     def __init__(
         self,
@@ -253,12 +253,12 @@ class RetryTransport(_RetryPolicy, httpx.HTTPTransport):
         super().__init__(**kwargs)
         self._init_policy(retries, backoff_factor, retry_non_idempotent, max_retry_after)
 
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
+    def handle_request(self, request: httpx2.Request) -> httpx2.Response:
         """Issue the request, retrying transient failures until the retry budget is spent."""
         return self._send_with_retries(request, super().handle_request)
 
 
-class AsyncRetryTransport(_RetryPolicy, httpx.AsyncHTTPTransport):
+class AsyncRetryTransport(_RetryPolicy, httpx2.AsyncHTTPTransport):
     """Async twin of :class:`RetryTransport`."""
 
     def __init__(
@@ -273,17 +273,17 @@ class AsyncRetryTransport(_RetryPolicy, httpx.AsyncHTTPTransport):
         super().__init__(**kwargs)
         self._init_policy(retries, backoff_factor, retry_non_idempotent, max_retry_after)
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         """Issue the request, retrying transient failures until the retry budget is spent."""
         return await self._asend_with_retries(request, super().handle_async_request)
 
 
-class RetryTransportWrapper(_RetryPolicy, httpx.BaseTransport):
+class RetryTransportWrapper(_RetryPolicy, httpx2.BaseTransport):
     """The shared retry policy applied to an existing transport, for callers that inject their own."""
 
     def __init__(
         self,
-        transport: httpx.BaseTransport,
+        transport: httpx2.BaseTransport,
         retries: int | None = None,
         backoff_factor: float | None = None,
         *,
@@ -293,12 +293,12 @@ class RetryTransportWrapper(_RetryPolicy, httpx.BaseTransport):
         self.transport = transport
         self._init_policy(retries, backoff_factor, retry_non_idempotent, max_retry_after)
 
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
+    def handle_request(self, request: httpx2.Request) -> httpx2.Response:
         """Issue the request through the wrapped transport under the shared retry policy."""
         return self._send_with_retries(request, self.transport.handle_request)
 
     def close(self) -> None:
-        """Close the wrapped transport, so ``with httpx.Client(...)`` still releases its pool."""
+        """Close the wrapped transport, so ``with httpx2.Client(...)`` still releases its pool."""
         self.transport.close()
 
 
@@ -321,10 +321,10 @@ def _cap(value: float | None, remaining: float) -> float:
     return remaining if value is None else min(value, remaining)
 
 
-def _attempt_timeout(timeout: float | httpx.Timeout, remaining: float) -> httpx.Timeout:
+def _attempt_timeout(timeout: float | httpx2.Timeout, remaining: float) -> httpx2.Timeout:
     """Per-attempt timeout, never allowed to outlive the remaining deadline budget."""
-    base = timeout if isinstance(timeout, httpx.Timeout) else httpx.Timeout(timeout)
-    return httpx.Timeout(
+    base = timeout if isinstance(timeout, httpx2.Timeout) else httpx2.Timeout(timeout)
+    return httpx2.Timeout(
         connect=_cap(base.connect, remaining),
         read=_cap(base.read, remaining),
         write=_cap(base.write, remaining),
@@ -336,19 +336,19 @@ def _request_within_deadline(
     method: str,
     url: str,
     *,
-    timeout: float | httpx.Timeout,
+    timeout: float | httpx2.Timeout,
     deadline: float,
     retries: int,
     backoff_factor: float,
     retry_non_idempotent: bool,
-    transport: httpx.BaseTransport | None,
+    transport: httpx2.BaseTransport | None,
     **kwargs: Any,
-) -> httpx.Response:
+) -> httpx2.Response:
     """Retry under a whole-loop deadline; per-attempt timeouts stop a hung connection blocking past it."""
     end = time.monotonic() + deadline
-    last_response: httpx.Response | None = None
+    last_response: httpx2.Response | None = None
     last_exc: Exception | None = None
-    with httpx.Client(transport=transport) as client:
+    with httpx2.Client(transport=transport) as client:
         for attempt in range(retries + 1):
             remaining = end - time.monotonic()
             if remaining <= 0:
@@ -371,21 +371,21 @@ def _request_within_deadline(
         return last_response
     if last_exc is not None:
         raise last_exc
-    raise httpx.TimeoutException(f"{method} {url} exceeded its {deadline}s deadline before any attempt completed")
+    raise httpx2.TimeoutException(f"{method} {url} exceeded its {deadline}s deadline before any attempt completed")
 
 
 def request_with_retry(
     method: str,
     url: str,
     *,
-    timeout: float | httpx.Timeout,
+    timeout: float | httpx2.Timeout,
     retries: int | None = None,
     backoff_factor: float | None = None,
     retry_non_idempotent: bool = False,
     deadline: float | None = None,
-    transport: httpx.BaseTransport | None = None,
+    transport: httpx2.BaseTransport | None = None,
     **kwargs: Any,
-) -> httpx.Response:
+) -> httpx2.Response:
     """One-shot request with the shared retry policy; *deadline* caps the whole loop, not just one attempt.
 
     Exhausted status retries return the last response rather than raising, check ``response.status_code``.
@@ -411,14 +411,14 @@ def request_with_retry(
     }
     # An injected transport keeps the retry policy: it is wrapped, never used bare.
     retry_transport = RetryTransport(**policy) if transport is None else RetryTransportWrapper(transport, **policy)
-    with httpx.Client(transport=retry_transport, timeout=timeout) as client:
+    with httpx2.Client(transport=retry_transport, timeout=timeout) as client:
         return client.request(method, url, **kwargs)
 
 
 def post_with_retry(
     url: str,
     *,
-    timeout: float | httpx.Timeout,
+    timeout: float | httpx2.Timeout,
     data: dict[str, Any] | None = None,
     json: Any | None = None,
     files: dict[str, Any] | None = None,
@@ -427,8 +427,8 @@ def post_with_retry(
     backoff_factor: float | None = None,
     retry_non_idempotent: bool = False,
     deadline: float | None = None,
-    transport: httpx.BaseTransport | None = None,
-) -> httpx.Response:
+    transport: httpx2.BaseTransport | None = None,
+) -> httpx2.Response:
     """POST with the shared policy; status retries stay off by default so uploads are not silently duplicated."""
     return request_with_retry(
         "POST",
@@ -451,7 +451,7 @@ def requests_session_with_retry(
     backoff_factor: float | None = None,
     allowed_methods: frozenset[str] = IDEMPOTENT_METHODS,
 ) -> Any:
-    """``requests.Session`` with urllib3 retries matching the shared policy, for the non-httpx callers."""
+    """``requests.Session`` with urllib3 retries matching the shared policy, for the non-httpx2 callers."""
     import requests  # local import: requests is an optional peer, not a dependency of this library
     from requests.adapters import HTTPAdapter
     from urllib3.util.retry import Retry

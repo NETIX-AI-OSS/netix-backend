@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 
-import httpx
+import httpx2
 import pytest
 from django.test import override_settings
 
@@ -34,7 +34,7 @@ def _clean_env(monkeypatch):
 def _script(monkeypatch, items, *, is_async=False):
     """Replace the socket layer under the transports; each item is a Response or an exception to raise."""
     remaining = list(items)
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
     def _next(request):
         calls.append(request)
@@ -48,18 +48,18 @@ def _script(monkeypatch, items, *, is_async=False):
         async def _handle(self, request):
             return _next(request)
 
-        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _handle)
+        monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", _handle)
     else:
 
         def _handle(self, request):
             return _next(request)
 
-        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _handle)
+        monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", _handle)
     return calls
 
 
 def _request(method="GET", url="https://svc.internal/api/things?token=secret"):
-    return httpx.Request(method, url)
+    return httpx2.Request(method, url)
 
 
 @pytest.mark.parametrize(
@@ -74,14 +74,14 @@ def _request(method="GET", url="https://svc.internal/api/things?token=secret"):
     ],
 )
 def test_sync_status_retry_policy(monkeypatch, method, kwargs, responses, expected_status, expected_calls):
-    calls = _script(monkeypatch, [httpx.Response(code) for code in responses])
+    calls = _script(monkeypatch, [httpx2.Response(code) for code in responses])
     transport = retry.RetryTransport(backoff_factor=0.0, **kwargs)
     assert transport.handle_request(_request(method)).status_code == expected_status
     assert len(calls) == expected_calls
 
 
 def test_status_retry_returns_the_last_response_after_exhaustion(monkeypatch, caplog):
-    calls = _script(monkeypatch, [httpx.Response(500), httpx.Response(502), httpx.Response(503)])
+    calls = _script(monkeypatch, [httpx2.Response(500), httpx2.Response(502), httpx2.Response(503)])
     transport = retry.RetryTransport(retries=2, backoff_factor=0.0)
     with caplog.at_level(logging.WARNING):
         response = transport.handle_request(_request())
@@ -93,38 +93,38 @@ def test_status_retry_returns_the_last_response_after_exhaustion(monkeypatch, ca
 @pytest.mark.parametrize(
     "exc",
     [
-        httpx.ConnectError("refused"),
-        httpx.ConnectTimeout("slow"),
-        httpx.ReadError("reset"),
-        httpx.PoolTimeout("saturated"),
-        httpx.RemoteProtocolError("bad framing"),
+        httpx2.ConnectError("refused"),
+        httpx2.ConnectTimeout("slow"),
+        httpx2.ReadError("reset"),
+        httpx2.PoolTimeout("saturated"),
+        httpx2.RemoteProtocolError("bad framing"),
     ],
 )
 def test_transient_exceptions_retry_for_any_method(monkeypatch, exc):
-    calls = _script(monkeypatch, [exc, httpx.Response(201)])
+    calls = _script(monkeypatch, [exc, httpx2.Response(201)])
     transport = retry.RetryTransport(retries=1, backoff_factor=0.0)
     assert transport.handle_request(_request("POST")).status_code == 201
     assert len(calls) == 2
 
 
 def test_exception_is_reraised_once_the_budget_is_spent(monkeypatch, caplog):
-    calls = _script(monkeypatch, [httpx.ConnectError("refused"), httpx.ConnectError("refused")])
+    calls = _script(monkeypatch, [httpx2.ConnectError("refused"), httpx2.ConnectError("refused")])
     transport = retry.RetryTransport(retries=1, backoff_factor=0.0)
-    with caplog.at_level(logging.ERROR), pytest.raises(httpx.ConnectError):
+    with caplog.at_level(logging.ERROR), pytest.raises(httpx2.ConnectError):
         transport.handle_request(_request())
     assert len(calls) == 2
     assert "token=secret" not in caplog.text
 
 
 def test_a_non_retryable_exception_is_not_swallowed(monkeypatch):
-    _script(monkeypatch, [httpx.UnsupportedProtocol("nope")])
+    _script(monkeypatch, [httpx2.UnsupportedProtocol("nope")])
     transport = retry.RetryTransport(retries=2, backoff_factor=0.0)
-    with pytest.raises(httpx.UnsupportedProtocol):
+    with pytest.raises(httpx2.UnsupportedProtocol):
         transport.handle_request(_request())
 
 
 def test_retry_after_is_honoured_and_clamped(monkeypatch, _no_real_sleeping):
-    _script(monkeypatch, [httpx.Response(503, headers={"Retry-After": "900"}), httpx.Response(200)])
+    _script(monkeypatch, [httpx2.Response(503, headers={"Retry-After": "900"}), httpx2.Response(200)])
     transport = retry.RetryTransport(retries=1, backoff_factor=0.0, max_retry_after=30.0)
     assert transport.handle_request(_request()).status_code == 200
     assert _no_real_sleeping == [30.0]
@@ -132,8 +132,8 @@ def test_retry_after_is_honoured_and_clamped(monkeypatch, _no_real_sleeping):
 
 def test_the_connection_is_released_before_sleeping(monkeypatch):
     closed_before_sleep = []
-    response = httpx.Response(503)
-    _script(monkeypatch, [response, httpx.Response(200)])
+    response = httpx2.Response(503)
+    _script(monkeypatch, [response, httpx2.Response(200)])
     monkeypatch.setattr(retry.time, "sleep", lambda _delay: closed_before_sleep.append(response.is_closed))
     transport = retry.RetryTransport(retries=1, backoff_factor=0.0)
     assert transport.handle_request(_request()).status_code == 200
@@ -143,10 +143,10 @@ def test_the_connection_is_released_before_sleeping(monkeypatch):
 @pytest.mark.parametrize(
     ("method", "retries", "items", "expected_status", "expected_calls"),
     [
-        ("GET", 2, [httpx.ConnectError("refused"), httpx.Response(503), httpx.Response(200)], 200, 3),
-        ("GET", 0, [httpx.Response(503), httpx.Response(200)], 503, 1),
-        ("POST", 2, [httpx.Response(500)], 500, 1),
-        ("GET", 1, [httpx.Response(503), httpx.Response(503)], 503, 2),
+        ("GET", 2, [httpx2.ConnectError("refused"), httpx2.Response(503), httpx2.Response(200)], 200, 3),
+        ("GET", 0, [httpx2.Response(503), httpx2.Response(200)], 503, 1),
+        ("POST", 2, [httpx2.Response(500)], 500, 1),
+        ("GET", 1, [httpx2.Response(503), httpx2.Response(503)], 503, 2),
     ],
 )
 async def test_async_transport_retry_policy(monkeypatch, method, retries, items, expected_status, expected_calls):
@@ -157,9 +157,9 @@ async def test_async_transport_retry_policy(monkeypatch, method, retries, items,
 
 
 async def test_async_transport_reraises_after_exhaustion(monkeypatch):
-    _script(monkeypatch, [httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow")], is_async=True)
+    _script(monkeypatch, [httpx2.ReadTimeout("slow"), httpx2.ReadTimeout("slow")], is_async=True)
     transport = retry.AsyncRetryTransport(retries=1, backoff_factor=0.0)
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         await transport.handle_async_request(_request())
 
 
@@ -242,16 +242,16 @@ def test_jittered_backoff_stays_inside_the_equal_jitter_band():
     ],
 )
 def test_parse_retry_after_seconds(headers, kwargs, expected):
-    assert retry.parse_retry_after_seconds(httpx.Response(503, headers=headers), **kwargs) == expected
+    assert retry.parse_retry_after_seconds(httpx2.Response(503, headers=headers), **kwargs) == expected
 
 
 def test_parse_retry_after_seconds_http_date_form():
     when = datetime.now(UTC) + timedelta(seconds=10)
     header = {"Retry-After": format_datetime(when, usegmt=True)}
-    delay = retry.parse_retry_after_seconds(httpx.Response(503, headers=header))
+    delay = retry.parse_retry_after_seconds(httpx2.Response(503, headers=header))
     assert delay is not None and 0.0 < delay <= 10.0
     past = format_datetime(datetime.now(UTC) - timedelta(seconds=10), usegmt=True)
-    assert retry.parse_retry_after_seconds(httpx.Response(503, headers={"Retry-After": past})) == 0.0
+    assert retry.parse_retry_after_seconds(httpx2.Response(503, headers={"Retry-After": past})) == 0.0
 
 
 def test_transport_factories_build_the_shared_policy():
@@ -263,14 +263,14 @@ def test_transport_factories_build_the_shared_policy():
 
 
 def test_request_with_retry_uses_the_shared_transport(monkeypatch):
-    calls = _script(monkeypatch, [httpx.Response(503), httpx.Response(200, text="ok")])
+    calls = _script(monkeypatch, [httpx2.Response(503), httpx2.Response(200, text="ok")])
     response = retry.request_with_retry("GET", "https://svc.internal/x", timeout=1.0, retries=1, backoff_factor=0.0)
     assert response.text == "ok"
     assert len(calls) == 2
 
 
 def test_post_with_retry_does_not_replay_uploads_by_default(monkeypatch):
-    calls = _script(monkeypatch, [httpx.Response(503), httpx.Response(201)])
+    calls = _script(monkeypatch, [httpx2.Response(503), httpx2.Response(201)])
     response = retry.post_with_retry(
         "https://svc.internal/api/static/",
         timeout=1.0,
@@ -285,17 +285,17 @@ def test_post_with_retry_does_not_replay_uploads_by_default(monkeypatch):
 
 
 def test_request_with_retry_accepts_an_injected_transport():
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
     def handler(request):
         calls.append(request)
-        return httpx.Response(200, json={"ok": True})
+        return httpx2.Response(200, json={"ok": True})
 
     response = retry.request_with_retry(
         "GET",
         "https://svc.internal/x",
         timeout=1.0,
-        transport=httpx.MockTransport(handler),
+        transport=httpx2.MockTransport(handler),
     )
     assert response.json() == {"ok": True}
     assert len(calls) == 1
@@ -310,8 +310,8 @@ def test_request_with_retry_accepts_an_injected_transport():
     ],
 )
 def test_deadline_path_responses(method, retries, statuses, expected_status, expected_calls):
-    remaining = [httpx.Response(code) for code in statuses]
-    calls: list[httpx.Request] = []
+    remaining = [httpx2.Response(code) for code in statuses]
+    calls: list[httpx2.Request] = []
 
     def handler(request):
         calls.append(request)
@@ -324,7 +324,7 @@ def test_deadline_path_responses(method, retries, statuses, expected_status, exp
         retries=retries,
         backoff_factor=0.0,
         deadline=30.0,
-        transport=httpx.MockTransport(handler),
+        transport=httpx2.MockTransport(handler),
     )
     assert response.status_code == expected_status
     assert len(calls) == expected_calls
@@ -332,9 +332,9 @@ def test_deadline_path_responses(method, retries, statuses, expected_status, exp
 
 def test_deadline_path_reraises_the_last_exception():
     def handler(request):
-        raise httpx.ConnectError("refused")
+        raise httpx2.ConnectError("refused")
 
-    with pytest.raises(httpx.ConnectError):
+    with pytest.raises(httpx2.ConnectError):
         retry.request_with_retry(
             "GET",
             "https://svc.internal/x",
@@ -342,15 +342,15 @@ def test_deadline_path_reraises_the_last_exception():
             retries=1,
             backoff_factor=0.0,
             deadline=30.0,
-            transport=httpx.MockTransport(handler),
+            transport=httpx2.MockTransport(handler),
         )
 
 
 @pytest.mark.parametrize(("retries", "deadline"), [(1, 0.0), (-1, 30.0)])
 def test_deadline_path_makes_no_attempt_without_budget(retries, deadline):
-    calls: list[httpx.Request] = []
-    transport = httpx.MockTransport(lambda request: calls.append(request) or httpx.Response(200))
-    with pytest.raises(httpx.TimeoutException):
+    calls: list[httpx2.Request] = []
+    transport = httpx2.MockTransport(lambda request: calls.append(request) or httpx2.Response(200))
+    with pytest.raises(httpx2.TimeoutException):
         retry.request_with_retry(
             "GET",
             "https://svc.internal/x",
@@ -365,11 +365,11 @@ def test_deadline_path_makes_no_attempt_without_budget(retries, deadline):
 def test_deadline_path_stops_when_the_backoff_would_outlive_the_budget(monkeypatch):
     clock = iter([0.0, 0.0, 100.0])
     monkeypatch.setattr(retry.time, "monotonic", lambda: next(clock, 100.0))
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
     def handler(request):
         calls.append(request)
-        return httpx.Response(503)
+        return httpx2.Response(503)
 
     response = retry.request_with_retry(
         "GET",
@@ -378,7 +378,7 @@ def test_deadline_path_stops_when_the_backoff_would_outlive_the_budget(monkeypat
         retries=3,
         backoff_factor=1.0,
         deadline=10.0,
-        transport=httpx.MockTransport(handler),
+        transport=httpx2.MockTransport(handler),
     )
     assert response.status_code == 503
     assert len(calls) == 1
@@ -387,9 +387,9 @@ def test_deadline_path_stops_when_the_backoff_would_outlive_the_budget(monkeypat
 def test_attempt_timeout_never_outlives_the_remaining_budget():
     capped = retry._attempt_timeout(10.0, 2.0)
     assert (capped.connect, capped.read, capped.write, capped.pool) == (2.0, 2.0, 2.0, 2.0)
-    unset = retry._attempt_timeout(httpx.Timeout(None), 3.0)
+    unset = retry._attempt_timeout(httpx2.Timeout(None), 3.0)
     assert (unset.connect, unset.read, unset.write, unset.pool) == (3.0, 3.0, 3.0, 3.0)
-    generous = retry._attempt_timeout(httpx.Timeout(1.0), 30.0)
+    generous = retry._attempt_timeout(httpx2.Timeout(1.0), 30.0)
     assert generous.read == 1.0
 
 
@@ -412,11 +412,11 @@ def test_requests_session_with_retry_mirrors_the_policy(monkeypatch):
 
 def test_an_injected_transport_keeps_the_retry_policy():
     """request_with_retry wraps a caller's transport instead of using it bare, so retries are never silently lost."""
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
     def handler(request):
         calls.append(request)
-        return httpx.Response(503)
+        return httpx2.Response(503)
 
     response = retry.request_with_retry(
         "GET",
@@ -424,18 +424,18 @@ def test_an_injected_transport_keeps_the_retry_policy():
         timeout=1.0,
         retries=2,
         backoff_factor=0.0,
-        transport=httpx.MockTransport(handler),
+        transport=httpx2.MockTransport(handler),
     )
     assert response.status_code == 503
     assert len(calls) == 3
 
 
 def test_the_wrapper_closes_the_transport_it_wraps():
-    inner = httpx.MockTransport(lambda request: httpx.Response(200))
+    inner = httpx2.MockTransport(lambda request: httpx2.Response(200))
     closed: list[bool] = []
     inner.close = lambda: closed.append(True)  # type: ignore[method-assign]
     wrapper = retry.RetryTransportWrapper(inner, retries=0)
-    with httpx.Client(transport=wrapper) as client:
+    with httpx2.Client(transport=wrapper) as client:
         assert client.get("https://svc.internal/x").status_code == 200
     assert closed == [True]
 
@@ -443,13 +443,13 @@ def test_the_wrapper_closes_the_transport_it_wraps():
 def test_post_with_retry_sends_json_bodies() -> None:
     seen = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["content_type"] = request.headers.get("content-type")
         seen["body"] = request.content
-        return httpx.Response(200)
+        return httpx2.Response(200)
 
     response = retry.post_with_retry(
-        "https://svc.test/ack", timeout=1.0, json={"ok": True}, transport=httpx.MockTransport(handler)
+        "https://svc.test/ack", timeout=1.0, json={"ok": True}, transport=httpx2.MockTransport(handler)
     )
     assert response.status_code == 200
     assert seen["content_type"] == "application/json"

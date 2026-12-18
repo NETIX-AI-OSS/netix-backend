@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Final, Literal
 
@@ -165,7 +165,7 @@ def scoped_envoy(identity: Mapping[str, Any] | None = None) -> Iterator[None]:
 
 
 class UnmockedHTTPCall(RuntimeError):
-    """Raised when a test reaches httpx' real transport instead of a mock."""
+    """Raised when a test reaches a real httpx2 or httpx transport instead of a mock."""
 
 
 class ClientResponse:
@@ -241,38 +241,51 @@ def envoy_api_client(
     return client
 
 
+def _unmocked_message(request: Any, kind: str) -> str:
+    return (
+        f"Unmocked {kind}HTTP call in tests: {request.method} {request.url}. "
+        "Patch the service method, install an httpx2 MockTransport, or pass allow=(...) to block_http()."
+    )
+
+
+def _guard_transports(monkeypatch: pytest.MonkeyPatch, module: Any, permitted: Callable[[Any], bool]) -> None:
+    """Refuse every non-permitted request through *module*'s real sync and async transports."""
+    original_sync = module.HTTPTransport.handle_request
+    original_async = module.AsyncHTTPTransport.handle_async_request
+
+    def handle_request(transport: Any, request: Any) -> Any:
+        if permitted(request):
+            return original_sync(transport, request)
+        raise UnmockedHTTPCall(_unmocked_message(request, ""))
+
+    async def handle_async_request(transport: Any, request: Any) -> Any:
+        if permitted(request):
+            return await original_async(transport, request)
+        raise UnmockedHTTPCall(_unmocked_message(request, "async "))
+
+    monkeypatch.setattr(module.HTTPTransport, "handle_request", handle_request)
+    monkeypatch.setattr(module.AsyncHTTPTransport, "handle_async_request", handle_async_request)
+
+
 def block_http(monkeypatch: pytest.MonkeyPatch, *, allow: Sequence[str] = ()) -> None:
-    """Fail fast on an unmocked httpx call rather than silently retrying against a real host.
+    """Fail fast on an unmocked httpx2 (or httpx) call rather than silently retrying against a real host.
 
     ``allow`` holds substrings of the request URL that are let through to the real transport.
     """
-    import httpx
+    import importlib
 
-    original_sync = httpx.HTTPTransport.handle_request
-    original_async = httpx.AsyncHTTPTransport.handle_async_request
     allowed = tuple(allow)
 
     def permitted(request: Any) -> bool:
         return any(pattern in str(request.url) for pattern in allowed)
 
-    def message(request: Any, kind: str) -> str:
-        return (
-            f"Unmocked {kind}HTTP call in tests: {request.method} {request.url}. "
-            "Patch the service method, install an httpx MockTransport, or pass allow=(...) to block_http()."
-        )
-
-    def handle_request(transport: Any, request: Any) -> Any:
-        if permitted(request):
-            return original_sync(transport, request)
-        raise UnmockedHTTPCall(message(request, ""))
-
-    async def handle_async_request(transport: Any, request: Any) -> Any:
-        if permitted(request):
-            return await original_async(transport, request)
-        raise UnmockedHTTPCall(message(request, "async "))
-
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle_async_request)
+    # httpx stays blocked too: third-party SDKs (LLM clients, Stripe) still ship on it.
+    for name in ("httpx2", "httpx"):
+        try:
+            module = importlib.import_module(name)
+        except ImportError:
+            continue
+        _guard_transports(monkeypatch, module, permitted)
 
 
 @pytest.fixture

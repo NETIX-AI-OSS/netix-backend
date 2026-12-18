@@ -1,6 +1,6 @@
 """Generated-client factory: env quintet derivation, tuple overrides, caching and the shared transport."""
 
-import httpx
+import httpx2
 import pytest
 
 from netix_backend.env import ConfigurationError
@@ -25,10 +25,10 @@ class FakeClient:
 
 
 class FakeClientWithHooks(FakeClient):
-    """Stands in for a generated client that accepts eagerly-built httpx clients."""
+    """Stands in for a generated client that accepts eagerly-built httpx2 clients."""
 
-    sync_client: httpx.Client
-    async_client: httpx.AsyncClient
+    sync_client: httpx2.Client
+    async_client: httpx2.AsyncClient
 
     def set_httpx_client(self, client):
         self.sync_client = client
@@ -53,7 +53,7 @@ def test_build_client_derives_the_env_quintet_from_the_service_name():
     assert client.kwargs["verify_ssl"] is True
     assert client.kwargs["raise_on_unexpected_status"] is False
     assert client.kwargs["follow_redirects"] is False
-    assert client.kwargs["timeout"] == httpx.Timeout(12.0, pool=clients.POOL_ACQUIRE_TIMEOUT)
+    assert client.kwargs["timeout"] == httpx2.Timeout(12.0, pool=clients.POOL_ACQUIRE_TIMEOUT)
     assert isinstance(client.kwargs["httpx_args"]["transport"], RetryTransport)
 
 
