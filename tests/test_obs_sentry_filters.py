@@ -271,9 +271,22 @@ class TestDbInfraFingerprints:
 
     def test_rca_signatures_and_immutability(self):
         assert "terminating connection due to administrator command" in DB_CONNECT_SIGNATURES
+        assert "failed to resolve host" in DB_CONNECT_SIGNATURES
+        assert "invalid server parameter" in DB_CONNECT_SIGNATURES
         assert "canceling statement due to statement timeout" not in DB_CONNECT_SIGNATURES
         for signatures in (DB_CONNECT_SIGNATURES, DB_READONLY_SIGNATURES, DB_STATEMENT_TIMEOUT_SIGNATURES):
             assert isinstance(signatures, tuple)
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            'connection failed: failed to resolve host "pgbouncer.internal": Name or service not known',
+            "connection failed: invalid server parameter",
+        ],
+    )
+    def test_dns_and_server_parameter_connect_errors_pin_connection_failure(self, message):
+        event = serialized(("OperationalError", message))
+        assert fingerprint_db_infra_errors(event)["fingerprint"] == CONNECTION_FAILURE
 
     @pytest.mark.parametrize(
         "text",

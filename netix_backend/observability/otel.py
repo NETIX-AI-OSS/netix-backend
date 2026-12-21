@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
 from typing import Any
@@ -81,12 +82,12 @@ def configure(service_name: str | None = None) -> bool:
 
     # DB spans are off only where a service opts out (per-statement spans dominate ingest-path trace volume).
     if _truthy("NETIX_OTEL_DB"):
-        _instrument_optional("opentelemetry.instrumentation.psycopg", "PsycopgInstrumentor")
+        _instrument_optional("opentelemetry.instrumentation.psycopg", "PsycopgInstrumentor", "psycopg")
 
-    _instrument_optional("opentelemetry.instrumentation.redis", "RedisInstrumentor")
+    _instrument_optional("opentelemetry.instrumentation.redis", "RedisInstrumentor", "redis")
     # Inter-service clients run on httpx2; third-party SDKs (LLM clients, Stripe) still run on httpx.
-    _instrument_optional("opentelemetry.instrumentation.httpx", "HTTPX2ClientInstrumentor")
-    _instrument_optional("opentelemetry.instrumentation.httpx", "HTTPXClientInstrumentor")
+    _instrument_optional("opentelemetry.instrumentation.httpx", "HTTPX2ClientInstrumentor", "httpx2")
+    _instrument_optional("opentelemetry.instrumentation.httpx", "HTTPXClientInstrumentor", "httpx")
 
     correlate = _truthy("OTEL_PYTHON_LOG_CORRELATION")
     # Both kwargs are load-bearing: set_logging_format=False alone also disables otelTraceID/otelSpanID injection.
@@ -144,8 +145,13 @@ def _init_sdk(exporter: str) -> bool:
     return True
 
 
-def _instrument_optional(module_path: str, class_name: str) -> None:
+def _instrument_optional(module_path: str, class_name: str, package: str) -> None:
     """Instrument a library this service may not ship; degrade quietly instead of killing boot."""
+    # Check package presence before calling .instrument(): BaseInstrumentor logs an ERROR-level
+    # DependencyConflict when the target package is absent, while real version conflicts still surface if installed.
+    if importlib.util.find_spec(package) is None:
+        logger.debug("otel: %s not installed, skipping %s", package, class_name)
+        return
     try:
         module = __import__(module_path, fromlist=[class_name])
         getattr(module, class_name)().instrument()

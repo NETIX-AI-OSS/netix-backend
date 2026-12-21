@@ -162,6 +162,21 @@ class TestInitKwargs:
         assert sentry.tags == [("mode", "django")]
         assert sentry.ignored == ["django_redis.cache", "opentelemetry.context"]
 
+    def test_ignore_loggers_also_calls_ignore_logger_for_events_on_sdk_v3(
+        self, monkeypatch: pytest.MonkeyPatch, sentry: SentryCalls
+    ) -> None:
+        # sentry-sdk>=3 narrowed ignore_logger to Logs and added ignore_logger_for_events for error events.
+        ignored_events: list[str] = []
+        monkeypatch.setattr(
+            sys.modules["sentry_sdk.integrations.logging"],
+            "ignore_logger_for_events",
+            ignored_events.append,
+            raising=False,
+        )
+        configure(ignore_loggers=("django_redis.cache", "opentelemetry.context"))
+        assert sentry.ignored == ["django_redis.cache", "opentelemetry.context"]
+        assert ignored_events == ["django_redis.cache", "opentelemetry.context"]
+
 
 class TestIntegrations:
     def test_the_django_integration_can_be_declined(self, sentry: SentryCalls) -> None:

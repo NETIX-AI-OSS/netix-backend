@@ -86,7 +86,7 @@ def configure_sentry(
     import sentry_sdk
 
     # No ignore here: sentry-sdk is not a dependency, and mypy reports each missing module once, at its first import.
-    from sentry_sdk.integrations.logging import ignore_logger
+    from sentry_sdk.integrations import logging as sentry_logging
     from sentry_sdk.integrations.redis import RedisIntegration
 
     kwargs: dict[str, Any] = {
@@ -110,6 +110,11 @@ def configure_sentry(
     sentry_sdk.init(**kwargs)
     for tag_name, tag_value in (tags or {}).items():
         sentry_sdk.set_tag(tag_name, tag_value)
+    ignore_logger = sentry_logging.ignore_logger
+    # sentry-sdk>=3 narrowed ignore_logger to Sentry Logs and added ignore_logger_for_events for error events.
+    ignore_logger_for_events = getattr(sentry_logging, "ignore_logger_for_events", None)
     for logger_name in ignore_loggers:
         ignore_logger(logger_name)
+        if ignore_logger_for_events is not None:
+            ignore_logger_for_events(logger_name)
     return True
