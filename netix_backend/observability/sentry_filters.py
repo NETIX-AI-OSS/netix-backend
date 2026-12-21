@@ -28,6 +28,7 @@ IGNORED_TELEMETRY_LOGGERS: tuple[str, ...] = (
 DB_CONNECT_SIGNATURES: tuple[str, ...] = (
     "connection timeout expired",
     "connection failed: connection to server at",
+    "failed to resolve host",
     "consuming input failed: server closed the connection unexpectedly",
     "server closed the connection unexpectedly",
     "the connection is closed",
@@ -40,6 +41,7 @@ DB_CONNECT_SIGNATURES: tuple[str, ...] = (
     "the database system is starting up",
     "no more connections allowed",
     "query_wait_timeout",
+    "invalid server parameter",
     # Postgres' own wording for pg_terminate_backend, a restart or a failover cutting the session.
     "terminating connection due to administrator command",
 )

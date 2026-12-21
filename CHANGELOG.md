@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.0.1: unreleased
+
+### Fixed
+
+- **Optional OTel instrumentors no longer emit `DependencyConflict` errors when the target package is absent.**
+  Services on v2.0.0 drop `httpx` in favour of `httpx2`, which made `HTTPXClientInstrumentor().instrument()` log an
+  `ERROR`-level `DependencyConflict` on every worker boot (and alert GlitchTip). `_instrument_optional()` now checks
+  `importlib.util.find_spec(package)` first, logging at `DEBUG` and skipping when the target library is not installed
+  while still letting real version conflicts surface when it is.
+- **`configure_sentry()` suppresses error events for `ignore_loggers` on `sentry-sdk>=3`.** Sentry SDK v3 narrowed
+  `ignore_logger` to Sentry Logs and split error-event suppression into `ignore_logger_for_events`; `configure_sentry()`
+  now calls `ignore_logger_for_events` alongside `ignore_logger` when present while remaining compatible with
+  `sentry-sdk<3`.
+- **`DB_CONNECT_SIGNATURES` now includes `"failed to resolve host"` and `"invalid server parameter"`**, pinning DNS
+  resolution failures and PgBouncer server-parameter connect errors into the shared `postgres-connection-failure`
+  fingerprint instead of fanning out per service.
+
 ## v2.0.0: unreleased
 
 ### Changed (breaking)
