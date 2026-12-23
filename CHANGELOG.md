@@ -1,5 +1,32 @@
 # Changelog
 
+## v3.0.0: unreleased
+
+### Changed (breaking)
+
+- **`redis_caches()` stores entries as tagged msgpack instead of pickle** (`netix_backend.django.cache_serializer`).
+  Reading an entry only builds data. Carried types: the JSON types, `datetime`/`date`/`time`/`timedelta`, `Decimal`,
+  `UUID`, `tuple`, `set`, `frozenset`, `bytes`, and the attrs models, enums and `UNSET` of generated `clients.*`
+  packages. Subclasses such as DRF's `ReturnDict` or `SafeString` come back as their plain base type. Entries over
+  1 KB are zstd-compressed.
+- **The cache key version is now `2`.** Old and new pods never read each other's entries, so a deploy starts with a
+  cold cache. Copy state that cannot be rebuilt with `python -m netix_backend.django.cache_upgrade PREFIX...` in the
+  migration Job and once more after the rollout.
+- **`DEFAULT_CLIENT` and `SENTINEL_CLIENT` name this package's subclasses of the `django_redis` clients.** An entry the
+  serializer refuses is a miss with a warning; `set()` with a type it does not carry logs an error and stores nothing,
+  and `add()` then answers `None`, as it does when a write fails.
+
+### Added
+
+- **`REDIS_USERNAME`** (or `redis_caches(username=...)`) signs in to Redis and Sentinel as that ACL user. Unset, the
+  password authenticates as the default user, as before.
+- `msgpack` is a dependency.
+
+### Consumer follow-ups
+
+- Querysets, model instances and private sentinel objects are no longer cacheable: cache `.values()`, ids or `None`.
+- Settings that pin `VERSION` on an alias must move to `2` in every service sharing that alias.
+
 ## v2.0.1: unreleased
 
 ### Fixed
