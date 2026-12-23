@@ -12,7 +12,7 @@ packages = ["netix_backend", "prospector_profile_netix"]
 
 [project]
 name = "netix-backend"
-version = "2.0.1"
+version = "2.1.0"
 description = "Shared Django/DRF base layer for NETIX backend services: soft-delete models, scoped viewsets, error envelope, HTTP retry transports, and env parsing."
 readme = "README.md"
 requires-python = ">=3.14,<4.0"
@@ -33,6 +33,7 @@ dependencies = [
     "django-filter>=24.3",
     "httpx2>=2.18.1,<3",
     "envoy-pyauth>=2.0.0",
+    "msgpack>=1.1.2,<2",
 ]
 
 [project.optional-dependencies]
@@ -77,6 +78,8 @@ dev = [
     "adrf>=0.1.9",
     "openpyxl>=3.1.5,<4",
     "drf-excel>=2.5.3,<3",
+    "django-redis>=7.0.0,<8",
+    "fakeredis>=2.32.0",
     # Third-party SDKs still ship on httpx; block_http must refuse their calls too.
     "httpx>=0.28.1",
     # Mirrors the [otel] extra so the tests exercise the real SDK path, not a mock of it.
@@ -109,7 +112,7 @@ show_error_codes = true
 check_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = ["envoy_pyauth.*", "adrf.*", "drf_excel.*", "sentry_sdk.*"]
+module = ["envoy_pyauth.*", "django_redis.*", "msgpack.*", "adrf.*", "drf_excel.*", "sentry_sdk.*"]
 ignore_missing_imports = true
 
 [tool.django-stubs]

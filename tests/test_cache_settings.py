@@ -88,6 +88,19 @@ class TestSentinelBranch:
             redis_caches(sentinel_enabled=True, sentinel_hosts=" , ")
 
 
+class TestUsername:
+    def test_without_one_the_password_goes_to_the_default_user(self) -> None:
+        assert "USERNAME" not in options(sentinel_enabled=True)
+
+    @pytest.mark.parametrize("sentinel", [True, False])
+    def test_env_and_argument_reach_redis_and_sentinel(self, monkeypatch: pytest.MonkeyPatch, sentinel: bool) -> None:
+        monkeypatch.setenv("REDIS_USERNAME", "svc_app")
+        resolved = options(sentinel_enabled=sentinel)
+        assert resolved["USERNAME"] == "svc_app"
+        assert resolved.get("SENTINEL_KWARGS") == ({"username": "svc_app", "password": "hunter2"} if sentinel else None)
+        assert options(sentinel_enabled=sentinel, username="other")["USERNAME"] == "other"
+
+
 class TestEnvStyle:
     @pytest.mark.parametrize(
         ("missing_var", "kwargs"),

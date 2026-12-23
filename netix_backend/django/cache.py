@@ -9,9 +9,11 @@ from typing import Any, Final
 
 from django.core.exceptions import ImproperlyConfigured
 
+from netix_backend.django.cache_serializer import CACHE_FORMAT_VERSION
 from netix_backend.env import ConfigurationError, env_bool, env_int
 
 __all__ = (
+    "CACHE_SERIALIZER",
     "DEFAULT_CLIENT",
     "DEFAULT_CONNECTION_FACTORY",
     "DEFAULT_REDIS_LOGGER",
@@ -29,8 +31,9 @@ REDIS_CACHE_BACKEND: Final[str] = "django_redis.cache.RedisCache"
 SENTINEL_CONNECTION_FACTORY: Final[str] = "django_redis.pool.SentinelConnectionFactory"
 # django_redis' own default; bound unconditionally so a service never has to guard the else branch.
 DEFAULT_CONNECTION_FACTORY: Final[str] = "django_redis.pool.ConnectionFactory"
-SENTINEL_CLIENT: Final[str] = "django_redis.client.SentinelClient"
-DEFAULT_CLIENT: Final[str] = "django_redis.client.DefaultClient"
+SENTINEL_CLIENT: Final[str] = "netix_backend.django.cache_client.SentinelClient"
+DEFAULT_CLIENT: Final[str] = "netix_backend.django.cache_client.DefaultClient"
+CACHE_SERIALIZER: Final[str] = "netix_backend.django.cache_serializer.CacheSerializer"
 SENTINEL_CONNECTION_POOL: Final[str] = "redis.sentinel.SentinelConnectionPool"
 DEFAULT_REDIS_LOGGER: Final[str] = "django_redis.cache"
 
@@ -96,6 +99,7 @@ def redis_caches(
     strict: bool = True,
     alias: str = "default",
     db: str | int | None = None,
+    username: str | None = None,
     password: str | None = None,
     host: str | None = None,
     port: str | int | None = None,
@@ -111,8 +115,16 @@ def redis_caches(
         sentinel_enabled = _sentinel_enabled(strict=strict)
     redis_db = _value(db, "REDIS_DB", strict=strict, fallback="0")
     redis_password = _value(password, "REDIS_PASSWORD", strict=strict, fallback="")
+    # Optional in both modes: without it the password authenticates as Redis' default user.
+    redis_username = os.environ.get("REDIS_USERNAME", "") if username is None else username
     # IGNORE_EXCEPTIONS defaults off, matching 11 of the 13 today; OPTIONS is read before the module-level name.
-    options: dict[str, Any] = {"PASSWORD": redis_password, "IGNORE_EXCEPTIONS": ignore_exceptions}
+    options: dict[str, Any] = {
+        "PASSWORD": redis_password,
+        "IGNORE_EXCEPTIONS": ignore_exceptions,
+        "SERIALIZER": CACHE_SERIALIZER,
+    }
+    if redis_username:
+        options["USERNAME"] = redis_username
     hosts: list[str] = []
     sentinels: list[tuple[str, str]] = []
     if sentinel_enabled:
@@ -129,7 +141,7 @@ def redis_caches(
             "CLIENT_CLASS": SENTINEL_CLIENT,
             "SENTINELS": sentinels,
             "CONNECTION_POOL_CLASS": SENTINEL_CONNECTION_POOL,
-            "SENTINEL_KWARGS": {"password": redis_password},
+            "SENTINEL_KWARGS": {"password": redis_password} | ({"username": redis_username} if redis_username else {}),
         }
         connection_factory = SENTINEL_CONNECTION_FACTORY
     else:
@@ -139,7 +151,14 @@ def redis_caches(
         options["CLIENT_CLASS"] = DEFAULT_CLIENT
         connection_factory = DEFAULT_CONNECTION_FACTORY
     return RedisCacheSettings(
-        caches={alias: {"BACKEND": REDIS_CACHE_BACKEND, "LOCATION": location, "OPTIONS": options}},
+        caches={
+            alias: {
+                "BACKEND": REDIS_CACHE_BACKEND,
+                "LOCATION": location,
+                "VERSION": CACHE_FORMAT_VERSION,
+                "OPTIONS": options,
+            }
+        },
         sentinels=sentinels,
         sentinel_hosts=hosts,
         connection_factory=connection_factory,
