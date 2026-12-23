@@ -1,8 +1,8 @@
 # Changelog
 
-## v2.1.0: unreleased
+## v3.0.0: unreleased
 
-### Changed
+### Changed (breaking)
 
 - **`redis_caches()` stores entries as tagged msgpack instead of pickle** (`netix_backend.django.cache_serializer`).
   Reading an entry only builds data. Carried types: the JSON types, `datetime`/`date`/`time`/`timedelta`, `Decimal`,

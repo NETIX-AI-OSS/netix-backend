@@ -67,12 +67,12 @@ def upgrade(prefixes: Sequence[str], alias: str = "default") -> Counter[str]:
                 if raw is None or ttl == 0 or ttl < -1:
                     continue
                 try:
-                    value = _load_old(raw)
+                    encoded = client.encode(_load_old(raw))
                 except Exception:  # noqa: BLE001 - whatever is wrong with one old entry, the rest still move
                     counts["skipped"] += 1
                     continue
                 new_key = client.make_key(client.reverse_key(key.decode()))
-                copied = server.set(new_key, client.encode(value), px=ttl if ttl > 0 else None, nx=True)
+                copied = server.set(new_key, encoded, px=ttl if ttl > 0 else None, nx=True)
                 counts["copied" if copied else "present"] += 1
     return counts
 

@@ -171,7 +171,9 @@ def _plain(value: Any) -> Any:
     if isinstance(value, list):
         return list(value)
     if isinstance(value, int):
-        return int(value)
+        plain = int(value)
+        # msgpack asks once per value, so an oversized subclass has to become the extension type here.
+        return plain if -(2**63) <= plain < 2**64 else msgpack.ExtType(10, _pack(str(plain)))
     if isinstance(value, float):
         return float(value)
     raise UncacheableValueError(f"{type(value).__module__}.{type(value).__qualname__} cannot be cached")
@@ -194,7 +196,7 @@ class CacheSerializer:
     def dumps(self, value: Any) -> bytes:
         try:
             packed = _pack(value)
-        except (ValueError, RecursionError) as exc:
+        except (ValueError, OverflowError, RecursionError) as exc:
             raise UncacheableValueError(f"{type(value).__qualname__} cannot be cached: {exc}") from exc
         if len(packed) < _COMPRESS_FROM:
             return _PLAIN + packed

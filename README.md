@@ -53,6 +53,8 @@ Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[e
 | `netix_backend.django.excel_aio` | `AsyncExcelViewSet` (requires the `excel` and `async` extras) |
 | `netix_backend.django.db_timeout` | `install()` / `statement_timeout_ms()`, per-connection Postgres `statement_timeout` |
 | `netix_backend.django.cache` | `redis_caches()`, `cache_ttls()`, the Redis/Sentinel `CACHES` block and the TTL names |
+| `netix_backend.django.cache_serializer` | `CacheSerializer` (named by `cache.CACHE_SERIALIZER`), `CACHE_FORMAT_VERSION`, `UncacheableValueError`, `UndecodableValueError`: the pickle-free cache wire format |
+| `netix_backend.django.cache_client` | `DefaultClient`, `SentinelClient`: `django_redis` clients that treat an unreadable entry as a miss |
 | `netix_backend.django.cache_upgrade` | `python -m netix_backend.django.cache_upgrade PREFIX...`: copies old-format sessions and similar state to the current key version |
 | `netix_backend.django.org_bootstrap` | `build_org_bootstrap_view()`, `CloneError`, the `ClonePrimitives` / `TeardownPrimitives` protocols |
 | `netix_backend.django.testing` | `unscoped_envoy` / `explicit_envoy_identity` / `envoy_client` / `no_unmocked_http` / `clear_envoy_cache` / `envoy_request_factory` fixtures, `client_response()`, `envoy_api_client()`, `block_http()`, `swap_auth_middleware()`, `platform_test_identity()`, `assert_timeout_invariant()`, the two test middlewares (`NETIX_TEST_ENVOY_HEADER_GUARD`) |

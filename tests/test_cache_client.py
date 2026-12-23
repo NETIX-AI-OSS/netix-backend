@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pickle
-from datetime import date
+from datetime import UTC, date
 from typing import Any
 
 import fakeredis
@@ -66,10 +66,11 @@ def test_upgrade_copies_named_plain_entries_once_and_keeps_their_ttl(server: Any
     server.set(":1:session:a", pickle.dumps({"user": 1, "seen": date(2026, 12, 23)}), ex=100)
     server.set(":1:session:n", 5)
     server.set(":1:session:bad", pickle.dumps(Executed()))
+    server.set(":1:session:zone", pickle.dumps(UTC))
     server.set(":1:other", pickle.dumps("left alone"))
     server.sadd(":1:session:set", "x")
 
-    assert upgrade(["session:"]) == {"copied": 2, "skipped": 1}
+    assert upgrade(["session:"]) == {"copied": 2, "skipped": 2}
     assert Executed.ran is False
     cache = caches["default"]
     assert cache.get("session:a") == {"user": 1, "seen": date(2026, 12, 23)}
@@ -79,7 +80,7 @@ def test_upgrade_copies_named_plain_entries_once_and_keeps_their_ttl(server: Any
     assert cache.get("other") is None
 
     cache.set("session:a", {"user": 2})
-    assert upgrade(["session:"]) == {"present": 2, "skipped": 1}
+    assert upgrade(["session:"]) == {"present": 2, "skipped": 2}
     assert cache.get("session:a") == {"user": 2}
 
 

@@ -127,6 +127,7 @@ class Color(Enum):
         (bytearray(b"x"), b"x"),
         (type("Ratio", (float,), {})(0.5), 0.5),
         (type("Count", (int,), {})(3), 3),
+        (type("Count", (int,), {})(2**80), 2**80),
         (type("Raw", (bytes,), {})(b"x"), b"x"),
         (namedtuple("Point", "x y")(1, 2), (1, 2)),
         (Color.RED, "red"),
