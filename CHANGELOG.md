@@ -13,8 +13,8 @@
   cold cache. Copy state that cannot be rebuilt with `python -m netix_backend.django.cache_upgrade PREFIX...` in the
   migration Job and once more after the rollout.
 - **`DEFAULT_CLIENT` and `SENTINEL_CLIENT` name this package's subclasses of the `django_redis` clients.** An entry the
-  serializer refuses is a miss with a warning; `set()` with a type it does not carry logs an error and stores nothing;
-  `add()` raises.
+  serializer refuses is a miss with a warning; `set()` with a type it does not carry logs an error and stores nothing,
+  and `add()` then answers `None`, as it does when a write fails.
 
 ### Added
 

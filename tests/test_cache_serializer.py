@@ -65,9 +65,7 @@ def client_models(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     for name in ("clients", "clients.demo"):
         monkeypatch.setitem(sys.modules, name, ModuleType(name))
     monkeypatch.setitem(sys.modules, module.__name__, module)
-    cache_serializer._model_class.cache_clear()
     yield module
-    cache_serializer._model_class.cache_clear()
 
 
 @pytest.mark.parametrize(
@@ -131,6 +129,10 @@ class Color(Enum):
         (type("Raw", (bytes,), {})(b"x"), b"x"),
         (namedtuple("Point", "x y")(1, 2), (1, 2)),
         (Color.RED, "red"),
+        (Enum("Pair", {"X": (1, 2)}).X, (1, 2)),
+        (Enum("Price", {"X": Decimal("1.50")}).X, Decimal("1.50")),
+        (Enum("Big", {"X": 2**80}).X, 2**80),
+        (Enum("Small", {"X": 3}).X, 3),
     ],
 )
 def test_subclasses_flatten_to_their_plain_type(value: Any, expected: Any) -> None:
@@ -139,7 +141,7 @@ def test_subclasses_flatten_to_their_plain_type(value: Any, expected: Any) -> No
     assert type(result) is type(expected)
 
 
-@pytest.mark.parametrize("value", [object(), {"deep": [object()]}, len, (n for n in ())])
+@pytest.mark.parametrize("value", [object(), {"deep": [object()]}, len, (n for n in ()), Enum("O", {"X": object()}).X])
 def test_other_types_are_refused_on_write(value: Any) -> None:
     with pytest.raises(UncacheableValueError):
         serializer.dumps(value)

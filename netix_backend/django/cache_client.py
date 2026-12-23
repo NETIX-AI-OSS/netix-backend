@@ -41,11 +41,9 @@ class _TolerantMixin:
         try:
             return super().set(key, value, *args, **kwargs)  # type: ignore[misc]
         except UncacheableValueError as exc:
-            # add() reads a falsy answer as "someone else holds the key", so a lock must fail loudly.
-            if kwargs.get("nx"):
-                raise
             logger.error("Value not cached: %s", exc)
-            return False
+            # False from add() means "someone else holds the key"; None is what it answers when the write failed.
+            return None if kwargs.get("nx") else False
 
 
 class DefaultClient(_TolerantMixin, _DefaultClient):

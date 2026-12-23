@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import pickle
-from datetime import UTC, date
+from collections import OrderedDict
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 import fakeredis
 import pytest
 from django.core.cache import caches
 from django.test import override_settings
+from django.utils.safestring import mark_safe
 
 from netix_backend.django.cache import redis_caches
 from netix_backend.django.cache_client import DefaultClient
-from netix_backend.django.cache_serializer import UncacheableValueError
 from netix_backend.django.cache_upgrade import main, upgrade
 
 
@@ -54,12 +55,13 @@ def test_a_planted_pickle_is_a_miss_and_never_runs(server: Any) -> None:
     assert Executed.ran is False
 
 
-def test_an_uncacheable_value_is_not_stored_but_a_lock_fails_loudly(server: Any) -> None:
+def test_an_uncacheable_value_is_not_stored(server: Any) -> None:
     cache = caches["default"]
-    cache.set("odd", object())
+    odd = object()
+    assert cache.set("odd", odd) is False
+    assert cache.add("odd", odd) is None
+    assert cache.get_or_set("odd", odd) is odd
     assert server.keys() == []
-    with pytest.raises(UncacheableValueError):
-        cache.add("lock", object())
 
 
 def test_upgrade_copies_named_plain_entries_once_and_keeps_their_ttl(server: Any) -> None:
@@ -82,6 +84,21 @@ def test_upgrade_copies_named_plain_entries_once_and_keeps_their_ttl(server: Any
     cache.set("session:a", {"user": 2})
     assert upgrade(["session:"]) == {"present": 2, "skipped": 2}
     assert cache.get("session:a") == {"user": 2}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        datetime(2026, 12, 23, tzinfo=UTC),
+        time(4, 5, 6),
+        OrderedDict(a=1),
+        mark_safe("<b>"),
+    ],
+)
+def test_upgrade_reads_the_plain_types_a_session_may_hold(server: Any, value: Any) -> None:
+    server.set(":1:session:a", pickle.dumps(value))
+    assert upgrade(["session:"]) == {"copied": 1}
+    assert caches["default"].get("session:a") == value
 
 
 def test_upgrade_passes_over_a_key_that_expired_after_the_scan(server: Any, monkeypatch: pytest.MonkeyPatch) -> None:

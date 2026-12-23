@@ -11,7 +11,6 @@ from collections.abc import Callable, Mapping
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
-from functools import cache
 from typing import Any, Final
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -63,7 +62,6 @@ def _load_datetime(parts: list[Any]) -> datetime:
     return value.replace(tzinfo=ZoneInfo(zone)) if zone else value
 
 
-@cache
 def _model_class(module: str, name: str) -> Any:
     if not module.startswith(_MODEL_PACKAGE):
         raise UndecodableValueError(f"{module}.{name} is not a generated client class")
@@ -130,6 +128,9 @@ _LOADERS: Final[dict[int, Callable[[Any], Any]]] = {
 }
 
 
+_NATIVE: Final[frozenset[type]] = frozenset({type(None), bool, float, str, bytes, list, dict})
+
+
 def _default(value: Any) -> Any:
     """Everything msgpack does not carry natively, subclasses of its native types included (``strict_types``)."""
     cls = type(value)
@@ -141,7 +142,11 @@ def _default(value: Any) -> Any:
         if isinstance(value, base):
             return msgpack.ExtType(code, _pack(dump(value)))
     if isinstance(value, Enum):
-        return value.value
+        # msgpack does not ask again about what this returns, so a member's value is converted here.
+        inner = value.value
+        if type(inner) in _NATIVE:
+            return inner
+        return _plain(inner) if type(inner) is int else _default(inner)
     return _plain(value)
 
 

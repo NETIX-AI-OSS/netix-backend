@@ -23,13 +23,17 @@ __all__ = ("upgrade",)
 
 _OLD_VERSION: Final[int] = 1
 _BATCH: Final[int] = 500
+# ZoneInfo is missing on purpose: its pickle goes through builtins.getattr, which could reach anything.
 _SAFE_GLOBALS: Final[frozenset[tuple[str, str]]] = frozenset(
     {
+        ("collections", "OrderedDict"),
         ("datetime", "date"),
         ("datetime", "datetime"),
+        ("datetime", "time"),
         ("datetime", "timedelta"),
         ("datetime", "timezone"),
         ("decimal", "Decimal"),
+        ("django.utils.safestring", "SafeString"),
         ("uuid", "UUID"),
     }
 )
