@@ -1,6 +1,6 @@
 # Changelog
 
-## v3.0.0: unreleased
+## v3.0.0: 2026-12-23
 
 ### Changed (breaking)
 
@@ -27,7 +27,7 @@
 - Querysets, model instances and private sentinel objects are no longer cacheable: cache `.values()`, ids or `None`.
 - Settings that pin `VERSION` on an alias must move to `2` in every service sharing that alias.
 
-## v2.0.1: unreleased
+## v2.0.1: 2026-12-21
 
 ### Fixed
 
@@ -44,7 +44,7 @@
   resolution failures and PgBouncer server-parameter connect errors into the shared `postgres-connection-failure`
   fingerprint instead of fanning out per service.
 
-## v2.0.0: unreleased
+## v2.0.0: 2026-12-18
 
 ### Changed (breaking)
 
@@ -71,7 +71,7 @@
   (`Timeout`, `Client`, `MockTransport`, `Response`, exceptions in `except` clauses). Objects passed to a third-party
   SDK stay `httpx`.
 
-## v1.8.0: unreleased
+## v1.8.0: 2026-12-12
 
 ### Fixed
 
@@ -166,7 +166,7 @@
   its cache key, so an operator override reaches a running process without a restart.
   `build_static_client` resolves `static-service` the same way before `STATIC_SVC_URL`.
 
-## v1.5.0: unreleased
+## v1.5.0: 2026-09-27
 
 ### Added
 
