@@ -11,7 +11,7 @@ One package, one version. Import only what you need, an unused subpackage costs 
 ```toml
 # pyproject.toml
 dependencies = [
-    "netix-backend @ git+https://github.com/NETIX-AI-OSS/netix-backend.git@v1.2.0",
+    "netix-backend @ git+https://github.com/NETIX-AI-OSS/netix-backend.git@v3.0.0",
 ]
 ```
 
@@ -92,7 +92,8 @@ application = LifespanWrapper(ServiceRegistrationASGI(RequestTimeoutMiddleware(a
 
 `LifespanWrapper` answers the lifespan handshake and refuses every websocket upgrade with
 `websocket.close` code 1008 (HTTP 403 to the client), since Django's `ASGIHandler` raises on websocket
-scopes and every NETIX Django service is HTTP-only.
+scopes. A service that serves websockets uses `wrap()` instead, which answers lifespan and forwards
+websockets untouched.
 
 The ceiling reads `REQUEST_TIMEOUT_SECONDS` (default 120) and `MAX_ABANDONED_REQUESTS` (default 50)
 at import, and resolves them per instance in `__init__`, so both stay patchable in tests. Only
@@ -140,9 +141,9 @@ class TestRequestTimeout(RequestTimeoutContract):
 ## Observability
 
 Extras: `[otel]` (the seven `opentelemetry-*` packages). `netix_backend.observability` imports
-cleanly without Django configured and without OpenTelemetry or `sentry_sdk` installed, every
-`opentelemetry` import is function-local and `sentry_sdk` is never imported at all, so the
-filters are plain functions over the event/hint dicts.
+cleanly without Django configured and without OpenTelemetry or `sentry_sdk` installed: outside
+`otel_middleware` every `opentelemetry` import is function-local, and `sentry_sdk` is imported only
+inside `configure_sentry()`. The filters are plain functions over the event/hint dicts.
 
 ```python
 # manage.py and app/asgi.py, before django.setup()
@@ -517,6 +518,6 @@ uv run mypy netix_backend
 uv run prospector --without-tool pylint --max-line-length 120
 ```
 
-Releases are annotated 3-component tags (`vX.Y.Z`) matching `[project].version`; tags are
+Releases are 3-component tags (`vX.Y.Z`) matching `[project].version`; tags are
 immutable via repo ruleset. Consumers are kept current by `netix deps check` in the
 NETIX-AI/monorepo workspace tooling.
