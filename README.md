@@ -11,7 +11,7 @@ One package, one version. Import only what you need, an unused subpackage costs 
 ```toml
 # pyproject.toml
 dependencies = [
-    "netix-backend @ git+https://github.com/NETIX-AI-OSS/netix-backend.git@v2.0.1",
+    "netix-backend @ git+https://github.com/NETIX-AI-OSS/netix-backend.git@v3.0.0",
 ]
 ```
 
