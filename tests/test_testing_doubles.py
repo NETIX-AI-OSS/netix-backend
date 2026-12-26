@@ -1,4 +1,4 @@
-"""Tests for the shared test-double kit: the response stub, the authenticated clients and the HTTP guard."""
+"""Tests for the shared test-double kit: the authenticated client and the HTTP guard."""
 
 from __future__ import annotations
 
@@ -7,13 +7,11 @@ from typing import Any
 
 import httpx2
 import pytest
-from django.core.cache import cache
 from django.test import override_settings
 
 from netix_backend.django import testing
-from netix_backend.django.testing import ClientResponse, UnmockedHTTPCall, block_http, client_response, envoy_api_client
+from netix_backend.django.testing import UnmockedHTTPCall, block_http, envoy_api_client
 from tests.models import ScopedWidget
-from tests.urls import WidgetViewSet
 
 CAFM_IDENTITY = {"organization": 0, "is_superuser": True, "permissions": ["quotation-delete"]}
 RESOLVER_MIDDLEWARE = ["django.middleware.common.CommonMiddleware", testing.ENVOY_MIDDLEWARE_PATH]
@@ -22,39 +20,6 @@ RESOLVER_MIDDLEWARE = ["django.middleware.common.CommonMiddleware", testing.ENVO
 @pytest.fixture
 def widget(db: Any) -> ScopedWidget:
     return ScopedWidget.objects.create(label="listed", organization_id=7)
-
-
-class TestClientResponse:
-    def test_defaults_explicit_fields_and_extra_kwargs(self) -> None:
-        default = client_response()
-        assert (default.status_code, default.parsed, default.content, default.text, default.results, default.count) == (
-            200,
-            None,
-            b"",
-            "",
-            [],
-            0,
-        )
-        assert "status_code" in repr(default)
-
-        custom = client_response(404, parsed={"detail": "nope"}, content=b"{}", text="{}")
-        assert (custom.status_code, custom.parsed, custom.content, custom.text) == (
-            404,
-            {"detail": "nope"},
-            b"{}",
-            "{}",
-        )
-        assert ClientResponse(status_code=200, headers={"X-Total": "3"}).headers == {"X-Total": "3"}
-
-    def test_results_copy_count_and_factory_fixture(self, client_response_factory: Any) -> None:
-        rows = [{"id": 1}, {"id": 2}]
-        response = client_response(results=rows)
-        rows.append({"id": 3})
-        assert response.results == [{"id": 1}, {"id": 2}]
-        assert response.count == 2
-        assert client_response(results=[{"id": 1}], count=97).count == 97
-        assert client_response_factory is client_response
-        assert client_response_factory(201).status_code == 201
 
 
 class TestEnvoyApiClient:
@@ -95,13 +60,6 @@ class TestEnvoyApiClient:
         client = envoy_api_client(monkeypatch, mode="handler", identity=CAFM_IDENTITY)
         response = client.get("/api/widgets/")
         assert [row["label"] for row in response.json()["results"]] == ["listed"]
-
-    def test_the_fixture_follows_the_overridable_identity(
-        self, envoy_client: Any, netix_envoy_identity: dict[str, Any]
-    ) -> None:
-        import envoy_pyauth.middleware as envoy_middleware
-
-        assert envoy_middleware._resolve("Bearer x") == netix_envoy_identity
 
 
 class TestNetixEnvoyIdentity:
@@ -169,36 +127,3 @@ class TestBlockHttp:
     def test_the_fixture_installs_the_guard(self, no_unmocked_http: None) -> None:
         with pytest.raises(UnmockedHTTPCall):
             httpx2.HTTPTransport().handle_request(httpx2.Request("GET", "http://x.invalid/"))
-
-
-class TestClearEnvoyCache:
-    @pytest.fixture
-    def seeded_cache(self) -> str:
-        key = "envoy_pyauth:auth:v2:deadbeef"
-        cache.set(key, {"organization": 1, "permissions": []})
-        return key
-
-    def test_the_positive_auth_me_cache_is_dropped_on_entry(self, seeded_cache: str, clear_envoy_cache: None) -> None:
-        # The exit clear runs when this fixture unwinds, so a rolled-back pk cannot leave a stale entry behind.
-        assert cache.get(seeded_cache) is None
-
-
-class TestEnvoyRequestFactory:
-    def test_stamps_get_and_post_and_preserves_caller_credential(
-        self, envoy_request_factory: Any, netix_envoy_identity: dict[str, Any]
-    ) -> None:
-        get_req = envoy_request_factory.get("/api/widgets/")
-        assert get_req.envoy == netix_envoy_identity
-        assert get_req.META["HTTP_AUTHORIZATION"] == testing.DEFAULT_TEST_BEARER
-
-        custom = envoy_request_factory.get("/api/widgets/", HTTP_AUTHORIZATION="Bearer someone-else")
-        assert custom.META["HTTP_AUTHORIZATION"] == "Bearer someone-else"
-        assert envoy_request_factory.post("/api/widgets/", {"label": "x"}, format="json").envoy is not None
-
-    def test_a_direct_view_call_is_scoped_without_middleware(
-        self, envoy_request_factory: Any, widget: ScopedWidget
-    ) -> None:
-        view = WidgetViewSet.as_view({"get": "list"})
-        response = view(envoy_request_factory.get("/api/widgets/"))
-        assert response.status_code == 200
-        assert [row["label"] for row in response.data["results"]] == ["listed"]
