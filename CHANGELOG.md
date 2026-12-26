@@ -1,5 +1,61 @@
 # Changelog
 
+## v4.0.0: 2026-12-26
+
+### Changed (breaking)
+
+- **`custom_exception_handler` always answers `{"status_code": number, "messages": string[]}`.** This is the shape
+  `NETIX_ERRORS_CONSISTENT_ENVELOPE = True` already gave. The library default was `False`, so the wire shape changes for
+  a consumer that never set the flag: `messages` was a stringified Python list for validation errors and 404, and a bare
+  string for other errors. It is now a JSON array for every error, and a nested validation error carries its field path,
+  such as `"members[0].email: bad address"`.
+- **`NETIX_ERRORS_DB_UNAVAILABLE_503` still defaults to `False`**; its 503 body is now an array as well.
+- **Soft delete no longer answers an empty 404.** `SoftDeleteMixin.destroy` and `AsyncSoftDeleteMixin.adestroy` let
+  `Http404` reach the exception handler, so a missing or already deleted row gets the envelope.
+- **Excel exports are list-only.** `ExcelExportViewSet`, `DocumentedExcelViewSet`, `ScopedExcelViewSet`
+  (`BaseExcelViewSet`) and `AsyncExcelViewSet` no longer provide `retrieve` / `aretrieve`, so no `/{id}/` route is
+  registered. The list route is unchanged.
+- **The `envoy-pyauth` floor is `>=3.0.0`** (was `>=2.0.0`). `include_shared` is passed straight through when it is set,
+  and still left out when it is `None`.
+
+### Removed
+
+| Removed | Use instead |
+|---|---|
+| `exceptions.flatten_template`, `flatten_keyed`, `flatten_first_error`, `flatten_nested`, `flatten_sequence`, `first_error`, `FLATTENERS`, `Flattener`, `DEFAULT_FLATTENER`, `resolve_flattener`, `build_messages`, `render_messages` | `exceptions.consistent_messages(exc)` |
+| Settings `NETIX_ERRORS_CONSISTENT_ENVELOPE`, `NETIX_ERRORS_FLATTENER`, `NETIX_ERRORS_STRINGIFIED`, `NETIX_ERRORS_HTTP404_AS_LIST`, `NETIX_ERRORS_NON_VALIDATION_AS_LIST` | nothing; they are ignored, not an error |
+| `http.bind_django_settings`, `http.unbind_django_settings` (also in `http.retry`) | the `NETIX_HTTP_RETRIES` and `NETIX_HTTP_RETRY_BACKOFF` environment variables |
+| `http.healthz_view` (also in `http.health`) | `http.healthz_asgi` |
+| `netix_backend.registration` | the same names from `netix_backend.asgi` |
+| `database.postgres_database(key_order=...)` | nothing; Django reads the alias by key |
+| `views.IncludeDeletedMixin.include_deleted_live_first` | an `order_by("is_deleted", ...)` in the viewset |
+| `filters.named_base_filters()` | `[*NAMED_BASE_FILTERS, ...]` |
+| `testing.ClientResponse`, `client_response()`, the `client_response_factory` fixture | `types.SimpleNamespace` |
+| The `envoy_client` fixture | `testing.envoy_api_client(monkeypatch, identity=...)` |
+| The `envoy_request_factory` fixture | `testing.envoy_api_client(monkeypatch, mode="handler")`, or set `request.envoy` on an `APIRequestFactory` request |
+| The `clear_envoy_cache` fixture | `django.core.cache.cache.clear()` |
+| `testing.SQLITE_MEMORY_DATABASES`, `testing.LOCMEM_CACHES` | `test_settings.test_overrides()` |
+
+### Added
+
+- **`env.env_list(name, default=(), *, required=False)`** reads a comma-separated variable: items are stripped, blanks are
+  dropped and the result is always a fresh list. An unset or blank variable, or one holding only commas, gives the
+  default, or raises `ConfigurationError` with `required=True`.
+
+### Consumer follow-ups
+
+- Before the bump, check that every client reads `messages` as a JSON array. A consumer that already sets
+  `NETIX_ERRORS_CONSISTENT_ENVELOPE = True` sees no change in error bodies. Then delete the removed settings, any branch
+  on the flag, and tests that override it to `False`.
+- Remove `bind_django_settings()` before or together with the bump: the import fails at startup afterwards. Set
+  `NETIX_HTTP_RETRIES` (and `NETIX_HTTP_RETRY_BACKOFF`) to the value the Django setting held, also in test settings that
+  rely on `0` retries. Both steps work on v3.0.0 already.
+- Delete `retrieve` / `aretrieve` overrides on Excel viewsets. An override that calls `super()` keeps its route
+  registered and raises `AttributeError` on every request. Then regenerate the OpenAPI schema, which loses the
+  `/{id}/` operation of each export, and the clients built from it.
+- A test double that replaces `EnvoyQueryFilter.get_queryset` or `filter_queryset` must accept `include_shared` when the
+  code under test passes it.
+
 ## v3.0.0: 2026-12-23
 
 ### Changed (breaking)
