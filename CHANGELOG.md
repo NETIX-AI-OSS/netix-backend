@@ -26,7 +26,7 @@
 | Settings `NETIX_ERRORS_CONSISTENT_ENVELOPE`, `NETIX_ERRORS_FLATTENER`, `NETIX_ERRORS_STRINGIFIED`, `NETIX_ERRORS_HTTP404_AS_LIST`, `NETIX_ERRORS_NON_VALIDATION_AS_LIST` | nothing; they are ignored, not an error |
 | `http.bind_django_settings`, `http.unbind_django_settings` (also in `http.retry`) | the `NETIX_HTTP_RETRIES` and `NETIX_HTTP_RETRY_BACKOFF` environment variables |
 | `http.healthz_view` (also in `http.health`) | `http.healthz_asgi` |
-| `netix_backend.registration` | the same names from `netix_backend.asgi` |
+| `netix_backend.registration` | the same names from `netix_backend.asgi.registration` |
 | `database.postgres_database(key_order=...)` | nothing; Django reads the alias by key |
 | `views.IncludeDeletedMixin.include_deleted_live_first` | an `order_by("is_deleted", ...)` in the viewset |
 | `filters.named_base_filters()` | `[*NAMED_BASE_FILTERS, ...]` |
