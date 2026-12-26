@@ -19,7 +19,6 @@ from netix_backend.http.retry import (
     AsyncRetryTransport,
     RetryTransport,
     RetryTransportWrapper,
-    bind_django_settings,
     default_backoff,
     default_retries,
     get_async_retry_transport,
@@ -33,7 +32,6 @@ from netix_backend.http.retry import (
     request_with_retry,
     requests_session_with_retry,
     should_retry_status,
-    unbind_django_settings,
 )
 from netix_backend.http.static import (
     StaticFileExpired,
@@ -64,7 +62,6 @@ __all__ = (
     "StaticFileExpired",
     "StaticFilePayload",
     "StaticServiceError",
-    "bind_django_settings",
     "build_client",
     "build_headers",
     "build_static_client",
@@ -88,5 +85,4 @@ __all__ = (
     "static_fetch",
     "static_fetch_text",
     "static_upload",
-    "unbind_django_settings",
 )

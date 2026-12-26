@@ -36,36 +36,15 @@ RETRYABLE_EXC = (httpx2.NetworkError, httpx2.TimeoutException, httpx2.RemoteProt
 SyncSend = Callable[[httpx2.Request], httpx2.Response]
 AsyncSend = Callable[[httpx2.Request], Awaitable[httpx2.Response]]
 
-_bound_settings: dict[str, float] = {}
-
-
-def bind_django_settings(*, retries_setting: str | None = None, backoff_setting: str | None = None) -> None:
-    """Alias a repo's legacy retry settings onto the shared knobs; env still wins, so call once at startup."""
-    from django.conf import settings  # local import: the transports must also load in migrations and plain scripts
-
-    if retries_setting is not None:
-        retries = getattr(settings, retries_setting, None)
-        if retries is not None:
-            _bound_settings["retries"] = float(retries)
-    if backoff_setting is not None:
-        backoff = getattr(settings, backoff_setting, None)
-        if backoff is not None:
-            _bound_settings["backoff"] = float(backoff)
-
-
-def unbind_django_settings() -> None:
-    """Drop every alias registered by :func:`bind_django_settings`; only tests need this."""
-    _bound_settings.clear()
-
 
 def default_retries() -> int:
-    """Retry count from ``NETIX_HTTP_RETRIES``, then any bound Django setting, else 2."""
-    return env_int(RETRIES_ENV, int(_bound_settings.get("retries", DEFAULT_RETRIES)))
+    """Retry count from ``NETIX_HTTP_RETRIES``, else 2."""
+    return env_int(RETRIES_ENV, DEFAULT_RETRIES)
 
 
 def default_backoff() -> float:
-    """Backoff factor from ``NETIX_HTTP_RETRY_BACKOFF``, then any bound Django setting, else 0.5."""
-    return env_float(BACKOFF_ENV, _bound_settings.get("backoff", DEFAULT_BACKOFF_FACTOR))
+    """Backoff factor from ``NETIX_HTTP_RETRY_BACKOFF``, else 0.5."""
+    return env_float(BACKOFF_ENV, DEFAULT_BACKOFF_FACTOR)
 
 
 def is_idempotent_method(method: str) -> bool:
@@ -487,7 +466,6 @@ __all__ = (
     "AsyncRetryTransport",
     "RetryTransport",
     "RetryTransportWrapper",
-    "bind_django_settings",
     "default_backoff",
     "default_retries",
     "get_async_retry_transport",
@@ -501,5 +479,4 @@ __all__ = (
     "request_with_retry",
     "requests_session_with_retry",
     "should_retry_status",
-    "unbind_django_settings",
 )

@@ -6,7 +6,6 @@ from email.utils import format_datetime
 
 import httpx2
 import pytest
-from django.test import override_settings
 
 from netix_backend.http import retry
 
@@ -21,8 +20,7 @@ def _no_real_sleeping(monkeypatch):
         sleeps.append(delay)
 
     monkeypatch.setattr(retry.asyncio, "sleep", _async_sleep)
-    yield sleeps
-    retry.unbind_django_settings()
+    return sleeps
 
 
 @pytest.fixture(autouse=True)
@@ -172,25 +170,6 @@ def test_defaults_come_from_the_shared_env_knobs(monkeypatch):
     assert retry.default_backoff() == 1.5
     transport = retry.RetryTransport()
     assert (transport.retries, transport.backoff_factor) == (5, 1.5)
-
-
-@override_settings(HTTP_CLIENT_RETRIES=7, HTTP_RETRY_BACKOFF_FACTOR=2.5)
-def test_bind_django_settings_aliases_legacy_knobs(monkeypatch):
-    retry.bind_django_settings(retries_setting="HTTP_CLIENT_RETRIES", backoff_setting="HTTP_RETRY_BACKOFF_FACTOR")
-    assert retry.default_retries() == 7
-    assert retry.default_backoff() == 2.5
-    # Env still wins over the legacy alias.
-    monkeypatch.setenv(retry.RETRIES_ENV, "1")
-    assert retry.default_retries() == 1
-    retry.unbind_django_settings()
-    assert retry.default_backoff() == retry.DEFAULT_BACKOFF_FACTOR
-
-
-def test_bind_django_settings_ignores_unset_names():
-    retry.bind_django_settings()
-    retry.bind_django_settings(retries_setting="MISSING_SETTING", backoff_setting="ALSO_MISSING")
-    assert retry.default_retries() == retry.DEFAULT_RETRIES
-    assert retry.default_backoff() == retry.DEFAULT_BACKOFF_FACTOR
 
 
 @pytest.mark.parametrize(
