@@ -43,7 +43,7 @@ Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[e
 | `netix_backend.django.change_history_schema` | `HISTORY_PARAMETER`, `history_parameter()`, `HISTORY_DESCRIPTION`, `REASON_PARAMETER`, `reason_parameter()`, `REASON_DESCRIPTION` (requires the `spectacular` extra) |
 | `netix_backend.django.views` | `BaseViewSet` and its mixins (scoping, tenant write pinning, atomic writes, soft delete, permissions); `include_deleted_schema()` needs the `spectacular` extra |
 | `netix_backend.django.views_aio` | `AsyncBaseViewSet` (requires the `async` extra) |
-| `netix_backend.django.exceptions` | `custom_exception_handler` + message flatteners, behind `NETIX_ERRORS_*` settings |
+| `netix_backend.django.exceptions` | `custom_exception_handler`, `consistent_messages()`, the opt-in `NETIX_ERRORS_DB_UNAVAILABLE_503` setting |
 | `netix_backend.django.pagination` | `limit_offset_pagination()` factory, `BaseLimitOffsetPagination`, `BigLimitOffsetPagination` |
 | `netix_backend.django.serializers` | `BASE_FIELDS`, `NAMED_BASE_FIELDS`, `NamedBaseSerializer`, `ChangeHistorySerializerMixin`, `ChangeHistoryEntrySerializer`, `ChangeHistoryChangeSerializer` |
 | `netix_backend.django.filters` | `CharArrayFilter`, `CharInFilter`, `NumberInFilter`, `IntArrayFilter`, `NumberArrayFilter`, `BASE_FILTERS` (requires the `spectacular` extra) |
@@ -66,14 +66,11 @@ services today, declare `model_queryset` to get organization scoping.
 Behavioral knobs default to what the fleet ships today; behavior changes are opt-in per service.
 See `CHANGELOG.md` for migration notes per release.
 
-For a uniform DRF error response, set `NETIX_ERRORS_CONSISTENT_ENVELOPE = True` in
-the consuming service. The response is `{"status_code": number, "messages": string[]}`
-for validation, authentication, permission, missing-resource and opted-in database
-errors. Nested validation errors include their field path, such as
-`"members[0].email: bad address"`. This switch takes precedence over the legacy
-`NETIX_ERRORS_FLATTENER`, `NETIX_ERRORS_STRINGIFIED`,
-`NETIX_ERRORS_HTTP404_AS_LIST`, and `NETIX_ERRORS_NON_VALIDATION_AS_LIST` settings.
-The default remains unchanged so consumers can deploy a compatible frontend first.
+`custom_exception_handler` always answers `{"status_code": number, "messages": string[]}`
+for validation, authentication, permission and missing-resource errors. Nested validation errors
+include their field path, such as `"members[0].email: bad address"`. Set
+`NETIX_ERRORS_DB_UNAVAILABLE_503 = True` to answer an unhandled database error with a 503 in the same
+shape; by default it propagates.
 
 ## ASGI entrypoints
 

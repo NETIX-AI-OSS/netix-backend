@@ -375,15 +375,10 @@ def test_destroy_soft_deletes_once(client: APIClient, widget: ScopedWidget) -> N
 def test_repeat_delete_and_missing_row_404_envelopes(client: APIClient, db: Any) -> None:
     widget = ScopedWidget.objects.create(label="gone", organization_id=TENANT, is_deleted=True)
     assert client.delete(f"/api/keep-deleted/{widget.pk}/", **envoy()).status_code == 204
-    legacy = client.delete(f"/api/repeat-delete/{widget.pk}/", **envoy())
-    assert (legacy.status_code, legacy.content) == (404, b"")
-    assert client.delete("/api/widgets/4242/", **envoy()).status_code == 404
-
-    with override_settings(NETIX_ERRORS_CONSISTENT_ENVELOPE=True):
-        for url in (f"/api/repeat-delete/{widget.pk}/", "/api/widgets/4242/"):
-            response = client.delete(url, **envoy())
-            assert response.status_code == 404
-            assert response.json() == {"status_code": 404, "messages": ["404: Resource not found"]}
+    for url in (f"/api/repeat-delete/{widget.pk}/", "/api/widgets/4242/"):
+        response = client.delete(url, **envoy())
+        assert response.status_code == 404
+        assert response.json() == {"status_code": 404, "messages": ["404: Resource not found"]}
 
 
 def test_soft_delete_validation_blocks_the_delete(client: APIClient, db: Any) -> None:

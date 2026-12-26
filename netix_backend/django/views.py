@@ -357,13 +357,8 @@ class SoftDeleteMixin:
 
     @transaction.atomic
     def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        try:
-            instance = self.get_object()  # type: ignore[attr-defined]
-            self.soft_delete_instance(instance)
-        except Http404:
-            if getattr(settings, "NETIX_ERRORS_CONSISTENT_ENVELOPE", False):
-                raise
-            return Response(status=status.HTTP_404_NOT_FOUND)
+        instance = self.get_object()  # type: ignore[attr-defined]
+        self.soft_delete_instance(instance)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

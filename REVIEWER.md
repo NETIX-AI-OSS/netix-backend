@@ -37,7 +37,7 @@ A bug ships to the whole fleet on the next pin bump. Worst failures: a loosened 
 
 ## Cross-repo contracts
 - Every backend service pins this package as a git tag with extras in its `pyproject.toml` and inherits the `netix` prospector profile; removing a public name or extra breaks them on the next bump.
-- The `{"status_code", "messages"}` envelope and `NETIX_ERRORS_*` settings are each service's public error contract; the frontends depend on its default shape.
+- The `{"status_code": number, "messages": string[]}` envelope and the `NETIX_ERRORS_DB_UNAVAILABLE_503` setting are each service's public error contract; the frontends depend on that shape.
 - `netix_backend/asgi/registration.py` and `netix_backend/discovery.py` speak to update-service's registry (the registration `PUT`, `/api/registry/discovery/`, the `X-Service-Registration-Token` header) and read `SERVICE_*` env keys from each service's ConfigMap; renaming one needs the paired update-service change.
 - `views.py` and `testing_middleware.py` depend on envoy-pyauth internals (`EnvoyQueryFilter`, `EnvoyObjectOrgOwnership`, `resolve_required_permission`, `envoy_pyauth.middleware._resolve`)
 

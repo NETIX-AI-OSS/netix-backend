@@ -4,7 +4,6 @@ import json
 from typing import Any
 
 import pytest
-from django.test import override_settings
 from rest_framework.test import APIClient
 
 from netix_backend.django.views_aio import AsyncBaseViewSet
@@ -82,10 +81,8 @@ def test_async_destroy_soft_deletes_and_404s_on_repeat(client: APIClient, widget
     assert client.delete(f"/api/async-widgets/{widget.pk}/", **ENVOY).status_code == 204
     widget.refresh_from_db()
     assert widget.is_deleted is True
-    assert client.delete(f"/api/async-widgets/{widget.pk}/", **ENVOY).status_code == 404
 
-    with override_settings(NETIX_ERRORS_CONSISTENT_ENVELOPE=True):
-        response = client.delete(f"/api/async-widgets/{widget.pk}/", **ENVOY)
+    response = client.delete(f"/api/async-widgets/{widget.pk}/", **ENVOY)
     assert response.status_code == 404
     assert response.json() == {"status_code": 404, "messages": ["404: Resource not found"]}
 
