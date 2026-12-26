@@ -64,13 +64,6 @@ def widget(db: Any) -> ScopedWidget:
     return ScopedWidget.objects.create(label="live", organization_id=TENANT)
 
 
-def test_accepts_include_shared_detects_the_installed_signature() -> None:
-    assert views._accepts_include_shared(EnvoyQueryFilter.get_queryset) is True
-    assert views._accepts_include_shared(lambda request, model, session_customer_filter: None) is False
-    # An object with no introspectable signature is treated as the older library.
-    assert views._accepts_include_shared(object()) is False
-
-
 @pytest.mark.parametrize(
     ("model", "field_name", "expected"),
     [
@@ -180,34 +173,29 @@ def test_orgless_model_without_the_opt_in_still_reaches_the_library(db: Any) -> 
         harness._get_queryset_filter(PlainWidget)
 
 
-def test_scoping_forwards_include_shared_only_when_the_library_takes_it(
-    db: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_scoping_forwards_include_shared_only_when_the_caller_sets_it(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[dict[str, Any]] = []
 
-    def with_include_shared(
-        request: Any,
-        model: Any,
-        session_customer_filter: bool,
-        field_name: str = "",
-        delete_filter: bool = True,
-        include_shared: bool | None = None,
-    ) -> Any:
-        seen.append({"include_shared": include_shared})
+    def get_queryset(model: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs)
         return model.objects.all()
 
-    def without_include_shared(
-        request: Any, model: Any, session_customer_filter: bool, field_name: str = "", delete_filter: bool = True
-    ) -> Any:
-        seen.append({"include_shared": "absent"})
-        return model.objects.all()
+    def filter_queryset(queryset: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs)
+        return queryset
 
+    monkeypatch.setattr(EnvoyQueryFilter, "get_queryset", staticmethod(get_queryset))
+    monkeypatch.setattr(EnvoyQueryFilter, "filter_queryset", staticmethod(filter_queryset))
     harness = ScopeHarness(FakeRequest({"organization": TENANT}))
-    monkeypatch.setattr(EnvoyQueryFilter, "get_queryset", staticmethod(with_include_shared))
+
     harness._get_queryset_filter(ScopedWidget, include_shared=True)
-    monkeypatch.setattr(EnvoyQueryFilter, "get_queryset", staticmethod(without_include_shared))
-    harness._get_queryset_filter(ScopedWidget, include_shared=True)
-    assert seen == [{"include_shared": True}, {"include_shared": "absent"}]
+    harness._scope_queryset(ScopedWidget.objects.all(), include_shared=True)
+    assert [kwargs["include_shared"] for kwargs in seen] == [True, True]
+
+    seen.clear()
+    harness._get_queryset_filter(ScopedWidget)
+    harness._scope_queryset(ScopedWidget.objects.all())
+    assert ["include_shared" in kwargs for kwargs in seen] == [False, False]
 
 
 def test_scoping_applies_the_additional_filter(db: Any) -> None:
@@ -617,10 +605,10 @@ def test_deleted_rows_stay_hidden_by_default(client: APIClient, live_and_dead: A
     assert [row["id"] for row in response.data["results"]] == [live.pk]
 
 
-def test_include_deleted_returns_tombstones_live_first(client: APIClient, live_and_dead: Any) -> None:
+def test_include_deleted_returns_tombstones_too(client: APIClient, live_and_dead: Any) -> None:
     live, dead = live_and_dead
     response = client.get("/api/include-deleted/?include_deleted=true", **envoy())
-    assert [row["id"] for row in response.data["results"]] == [live.pk, dead.pk]
+    assert {row["id"] for row in response.data["results"]} == {live.pk, dead.pk}
 
 
 def test_include_deleted_is_ignored_on_other_actions(client: APIClient, live_and_dead: Any) -> None:

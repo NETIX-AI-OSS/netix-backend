@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -80,15 +80,6 @@ def _options(
     return resolved
 
 
-def _ordered(entry: dict[str, Any], key_order: Sequence[str] | None) -> dict[str, Any]:
-    """Repin insertion order; Django reads ``DATABASES`` by key, so this only matters to a repr snapshot test."""
-    if key_order is None:
-        return entry
-    ordered = {key: entry[key] for key in key_order if key in entry}
-    ordered.update(entry)
-    return ordered
-
-
 def postgres_database(
     *,
     engine: Value = POSTGRES_ENGINE,
@@ -107,7 +98,6 @@ def postgres_database(
     options: Mapping[str, Any] | _Omit = OMIT,
     test: Mapping[str, Any] | _Omit = OMIT,
     extra: Mapping[str, Any] | None = None,
-    key_order: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """One ``DATABASES`` alias; every knob takes a literal, a :class:`FromEnv`, or ``OMIT`` to drop the key."""
     entry: dict[str, Any] = {}
@@ -126,7 +116,7 @@ def postgres_database(
         entry["OPTIONS"] = resolved_options
     _put(entry, "TEST", test)
     entry.update(extra or {})
-    return _ordered(entry, key_order)
+    return entry
 
 
 def replica_of(

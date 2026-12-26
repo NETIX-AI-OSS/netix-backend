@@ -73,16 +73,6 @@ _UNRESOLVED_ORGANIZATIONS = (None, "", "bogus")
 
 
 @cache
-def _accepts_include_shared(entry_point: Any) -> bool:
-    """Whether the installed envoy-pyauth exposes ``include_shared`` (v3.0.0) on this entry point."""
-    try:
-        parameters = inspect.signature(entry_point).parameters
-    except (TypeError, ValueError):
-        return False
-    return "include_shared" in parameters
-
-
-@cache
 def _probe_model_field(model: Hashable, field_name: str) -> bool:
     meta = getattr(model, "_meta", None)
     if meta is None:
@@ -168,7 +158,6 @@ class EnvoyScopedQuerysetMixin:
 
     def _scope_call_kwargs(
         self,
-        entry_point: Any,
         model: Any,
         *,
         field_name: str | None,
@@ -182,8 +171,8 @@ class EnvoyScopedQuerysetMixin:
             "field_name": field,
             "delete_filter": delete_filter,
         }
-        # v2.0.0 pins have no include_shared parameter; forwarding it there is a TypeError.
-        if include_shared is not None and _accepts_include_shared(entry_point):
+        # Left out unless the caller decides, so the library default stays the only default.
+        if include_shared is not None:
             kwargs["include_shared"] = include_shared
         return kwargs
 
@@ -197,15 +186,13 @@ class EnvoyScopedQuerysetMixin:
         additional_filter: Mapping[str, Any] | None = None,
     ) -> QuerySet[ModelT]:
         """Organization-scoped queryset for ``model``; every knob is keyword-only so library inserts stay safe."""
-        entry_point = EnvoyQueryFilter.get_queryset
         kwargs = self._scope_call_kwargs(
-            entry_point,
             model,
             field_name=field_name,
             delete_filter=delete_filter,
             include_shared=include_shared,
         )
-        queryset = cast("QuerySet[ModelT]", entry_point(model=model, **kwargs))
+        queryset = cast("QuerySet[ModelT]", EnvoyQueryFilter.get_queryset(model=model, **kwargs))
         if additional_filter:
             queryset = queryset.filter(**additional_filter)
         return queryset
@@ -220,15 +207,13 @@ class EnvoyScopedQuerysetMixin:
         additional_filter: Mapping[str, Any] | None = None,
     ) -> QuerySet[ModelT]:
         """Scope an already-built queryset, for viewsets that annotate or join before scoping."""
-        entry_point = EnvoyQueryFilter.filter_queryset
         kwargs = self._scope_call_kwargs(
-            entry_point,
             queryset.model,
             field_name=field_name,
             delete_filter=delete_filter,
             include_shared=include_shared,
         )
-        scoped = cast("QuerySet[ModelT]", entry_point(queryset=queryset, **kwargs))
+        scoped = cast("QuerySet[ModelT]", EnvoyQueryFilter.filter_queryset(queryset=queryset, **kwargs))
         if additional_filter:
             scoped = scoped.filter(**additional_filter)
         return scoped
@@ -485,7 +470,6 @@ class IncludeDeletedMixin:
     include_deleted_actions: ClassVar[tuple[str, ...]] = INCLUDE_DELETED_ACTIONS
     # Fallback for viewsets with no _get_queryset_filter: the same queryset minus the is_deleted predicate.
     include_deleted_queryset: ClassVar[QuerySet[Any] | None] = None
-    include_deleted_live_first: ClassVar[bool] = False
 
     def include_deleted_requested(self) -> bool:
         if getattr(self, "action", None) not in self.include_deleted_actions:
@@ -514,13 +498,6 @@ class IncludeDeletedMixin:
         if scope is None:
             return include_deleted_queryset.all()
         return cast("QuerySet[Any]", scope(include_deleted_queryset.all(), delete_filter=False))
-
-    def filter_queryset(self, queryset: QuerySet[Any]) -> QuerySet[Any]:
-        filtered = cast("QuerySet[Any]", super().filter_queryset(queryset))  # type: ignore[misc]
-        if not (self.include_deleted_live_first and self.include_deleted_requested()):
-            return filtered
-        # Live row before its tombstone namesake, so a caller reconciling a natural key adopts the live one.
-        return filtered.order_by("is_deleted", *(filtered.query.order_by or ("id",)))
 
 
 def include_deleted_schema(*actions: str) -> Any:

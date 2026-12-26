@@ -1,4 +1,4 @@
-"""Health endpoints: an ASGI interceptor that answers below Django, plus the plain Django view."""
+"""Health endpoint: an ASGI interceptor that answers below Django."""
 
 from __future__ import annotations
 
@@ -42,11 +42,4 @@ def healthz_asgi(app: ASGIApp, path: str = HEALTHZ_PATH, *, body: bytes = HEALTH
     return health_intercepted
 
 
-def healthz_view(request: Any) -> Any:
-    """Django view twin of :func:`healthz_asgi` for services routing health through ``urls.py``."""
-    from django.http import JsonResponse  # local import: netix_backend.http must load without Django configured
-
-    return JsonResponse({"status": "ok"})
-
-
-__all__ = ("HEALTHZ_BODY", "HEALTHZ_PATH", "healthz_asgi", "healthz_view", "send_healthz")
+__all__ = ("HEALTHZ_BODY", "HEALTHZ_PATH", "healthz_asgi", "send_healthz")

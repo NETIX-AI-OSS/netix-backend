@@ -8,7 +8,7 @@ from netix_backend.http.clients import (
     build_headers,
     reset_client_cache,
 )
-from netix_backend.http.health import HEALTHZ_BODY, HEALTHZ_PATH, healthz_asgi, healthz_view, send_healthz
+from netix_backend.http.health import HEALTHZ_BODY, HEALTHZ_PATH, healthz_asgi, send_healthz
 from netix_backend.http.retry import (
     DEFAULT_BACKOFF_FACTOR,
     DEFAULT_RETRIES,
@@ -73,7 +73,6 @@ __all__ = (
     "get_async_retry_transport",
     "get_retry_transport",
     "healthz_asgi",
-    "healthz_view",
     "interservice_httpx_args",
     "is_idempotent_method",
     "is_retryable_status",

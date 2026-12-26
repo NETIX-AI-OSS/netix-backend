@@ -17,7 +17,6 @@ __all__ = [
     "NumberArrayFilter",
     "NumberInFilter",
     "base_filters",
-    "named_base_filters",
 ]
 
 BASE_FILTERS: Final[tuple[str, ...]] = ("id", "created_on")
@@ -27,11 +26,6 @@ NAMED_BASE_FILTERS: Final[tuple[str, ...]] = (*BASE_FILTERS, "name", "display_na
 def base_filters(*extra: str) -> list[str]:
     """A fresh list of the base filterset fields plus ``extra``."""
     return [*BASE_FILTERS, *extra]
-
-
-def named_base_filters(*extra: str) -> list[str]:
-    """A fresh list of the named filterset fields plus ``extra``."""
-    return [*NAMED_BASE_FILTERS, *extra]
 
 
 class CharArrayFilter(BaseCSVFilter, CharFilter):

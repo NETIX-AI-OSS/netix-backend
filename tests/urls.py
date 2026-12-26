@@ -139,7 +139,6 @@ class ListErrorViewSet(ListErrorMappingMixin, WidgetViewSet):
 @include_deleted_schema()
 class IncludeDeletedViewSet(IncludeDeletedMixin, WidgetViewSet):
     model_queryset = None
-    include_deleted_live_first = True
 
     def get_queryset(self) -> Any:
         return self._get_queryset_filter(ScopedWidget)
