@@ -29,6 +29,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from netix_backend.django.pagination import BaseLimitOffsetPagination
+from netix_backend.env import TRUTHY
 
 __all__ = [
     "INCLUDE_DELETED_ACTIONS",
@@ -67,7 +68,6 @@ WWW_AUTHENTICATE_HEADER = 'Bearer realm="api"'
 
 INCLUDE_DELETED_PARAM = "include_deleted"
 INCLUDE_DELETED_ACTIONS: tuple[str, ...] = ("list", "retrieve", "update", "partial_update")
-_TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 _UNRESOLVED_ORGANIZATIONS = (None, "", "bogus")
 
@@ -478,7 +478,7 @@ class IncludeDeletedMixin:
         if request is None:
             return False
         raw = request.query_params.get(INCLUDE_DELETED_PARAM)
-        return raw is not None and str(raw).strip().lower() in _TRUTHY
+        return raw is not None and str(raw).strip().lower() in TRUTHY
 
     def _get_queryset_filter(self, model: Any, *, delete_filter: bool = True, **kwargs: Any) -> QuerySet[Any]:
         return cast(
