@@ -232,7 +232,7 @@ class UnscopedExcelViewSet(ExcelExportViewSet):
 
 
 class AsyncExcelWidgetViewSet(AsyncExcelViewSet):
-    """user-management's adrf export shape: GET is routed to alist/aretrieve."""
+    """user-management's adrf export shape: GET is routed to alist."""
 
     serializer_class = ScopedWidgetSerializer
     queryset = ScopedWidget.objects.all()

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from adrf.viewsets import ReadOnlyModelViewSet as AsyncReadOnlyModelViewSet
+from adrf.mixins import ListModelMixin as AsyncListModelMixin
+from adrf.viewsets import GenericViewSet as AsyncGenericViewSet
 from asgiref.sync import async_to_sync, sync_to_async
 from drf_excel.mixins import XLSXFileMixin
 from drf_spectacular.utils import extend_schema
@@ -17,8 +18,8 @@ from netix_backend.django.schema import XLSX_BINARY_RESPONSE, XlsxExportAutoSche
 __all__ = ["AsyncExcelViewSet"]
 
 
-# adrf routes GET to alist/aretrieve, so the response override has to sit on the async handlers.
-class AsyncExcelViewSet(ExcelExportMixin, XLSXFileMixin, AsyncReadOnlyModelViewSet):
+# adrf routes GET to alist, so the response override has to sit on the async handler.
+class AsyncExcelViewSet(ExcelExportMixin, XLSXFileMixin, AsyncListModelMixin, AsyncGenericViewSet):
     schema = XlsxExportAutoSchema()
 
     @extend_schema(responses={200: XLSX_BINARY_RESPONSE})
@@ -29,9 +30,4 @@ class AsyncExcelViewSet(ExcelExportMixin, XLSXFileMixin, AsyncReadOnlyModelViewS
     async def alist(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         # drf-excel's renderer walks the serialized page synchronously, so the whole list runs in one hop.
         response: Response = await sync_to_async(super().list, thread_sensitive=True)(request, *args, **kwargs)
-        return response
-
-    @extend_schema(responses={200: XLSX_BINARY_RESPONSE})
-    async def aretrieve(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        response: Response = await super().aretrieve(request, *args, **kwargs)
         return response
