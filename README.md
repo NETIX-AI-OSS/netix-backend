@@ -22,7 +22,7 @@ Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[e
 
 | Module | Contents |
 |---|---|
-| `netix_backend.env` | `env_bool`, `env_bool_strict`, `env_str`, `env_int`, `env_float`, `env_first`, `service_authorization`, importable without Django configured |
+| `netix_backend.env` | `env_bool`, `env_bool_strict`, `env_str`, `env_int`, `env_float`, `env_list`, `env_first`, `service_authorization`, importable without Django configured |
 | `netix_backend.http` | `RetryTransport` / `AsyncRetryTransport` / `RetryTransportWrapper`, `build_client`, `request_with_retry` / `post_with_retry`, `static_upload` / `static_fetch`, healthz helpers, importable without Django configured |
 | `netix_backend.asgi` | `RequestTimeoutMiddleware`, `LifespanWrapper` / `wrap`, `ServiceRegistrationASGI` / `ServiceRegistrationWSGI` / `trigger_service_registration`, `cors_headers`, `error_messages`, importable without Django configured |
 | `netix_backend.discovery` | `service_url(name, fallback_env)`, `discovered_urls()`, `frontend_origins()`, `reset_discovery_cache()`, peer base URLs from update-service's live registry, importable without Django configured |

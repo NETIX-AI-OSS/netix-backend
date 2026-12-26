@@ -33,7 +33,7 @@ A bug ships to the whole fleet on the next pin bump. Worst failures: a loosened 
 - Q-3 Settings and env are read at call time (`getattr(settings, ...)` inside the function, `statement_timeout_ms()`), not frozen at import, so consumer `override_settings` and monkeypatching work.
 - Q-4 A request value parsed with `int(...)` raises DRF `ValidationError` (400), as in `superuser_target_organization_id`, not an uncaught 500.
 - Q-5 A module-level cache or latch has a reset function for tests (`reset_client_cache`, `reset_discovery_cache`, `reset_for_tests`).
-- Q-6 Env parsing uses `netix_backend/env.py` helpers (`env_bool`, `env_int`, `env_first`) rather than raw `os.environ` truthiness.
+- Q-6 Env parsing uses `netix_backend/env.py` helpers (`env_bool`, `env_int`, `env_list`, `env_first`) rather than raw `os.environ` truthiness.
 
 ## Cross-repo contracts
 - Every backend service pins this package as a git tag with extras in its `pyproject.toml` and inherits the `netix` prospector profile; removing a public name or extra breaks them on the next bump.

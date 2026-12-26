@@ -14,6 +14,7 @@ from netix_backend.env import (
     env_first,
     env_float,
     env_int,
+    env_list,
     env_str,
     parse_bool,
     service_authorization,
@@ -161,6 +162,39 @@ def test_env_float_rejects_garbage(monkeypatch):
     monkeypatch.setenv("BACKOFF", "slow")
     with pytest.raises(ConfigurationError, match="not a number"):
         env_float("BACKOFF", 0.5)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("a", ["a"]),
+        ("a, b", ["a", "b"]),
+        ("a,b,", ["a", "b"]),
+        (" a ,, b ", ["a", "b"]),
+    ],
+)
+def test_env_list_strips_items_and_drops_blanks(monkeypatch, value, expected):
+    monkeypatch.setenv("ORIGINS", value)
+    assert env_list("ORIGINS", ["fallback"]) == expected
+    assert env_list("ORIGINS", required=True) == expected
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", ",", " , ,"])
+def test_env_list_without_items_uses_the_default_or_fails_loudly(monkeypatch, value):
+    monkeypatch.delenv("ORIGINS", raising=False)
+    if value is not None:
+        monkeypatch.setenv("ORIGINS", value)
+    assert env_list("ORIGINS") == []
+    assert env_list("ORIGINS", ("a", "b")) == ["a", "b"]
+    with pytest.raises(ConfigurationError, match="ORIGINS"):
+        env_list("ORIGINS", required=True)
+
+
+def test_env_list_never_hands_out_the_default_itself(monkeypatch):
+    monkeypatch.delenv("ORIGINS", raising=False)
+    default = ["a"]
+    env_list("ORIGINS", default).append("b")
+    assert default == ["a"]
 
 
 def test_service_authorization_precedence_fallback_and_errors(monkeypatch):
