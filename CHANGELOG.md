@@ -15,8 +15,9 @@
 - **Excel exports are list-only.** `ExcelExportViewSet`, `DocumentedExcelViewSet`, `ScopedExcelViewSet`
   (`BaseExcelViewSet`) and `AsyncExcelViewSet` no longer provide `retrieve` / `aretrieve`, so no `/{id}/` route is
   registered. The list route is unchanged.
-- **The `envoy-pyauth` floor is `>=3.0.0`** (was `>=2.0.0`). `include_shared` is passed straight through when it is set,
-  and still left out when it is `None`.
+- **The `envoy-pyauth` floor is `>=4.0.0`** (was `>=2.0.0`). From 4.0.0 a safe method on a viewset with a
+  `permission_module` needs `<module>-view`; older versions leave those reads open, so `EnvoyPermissionMixin` no longer
+  accepts them. `include_shared` is passed straight through when it is set, and still left out when it is `None`.
 
 ### Removed
 
@@ -53,6 +54,8 @@
 - Delete `retrieve` / `aretrieve` overrides on Excel viewsets. An override that calls `super()` keeps its route
   registered and raises `AttributeError` on every request. Then regenerate the OpenAPI schema, which loses the
   `/{id}/` operation of each export, and the clients built from it.
+- A consumer still on `envoy-pyauth` below 4.0.0 must first grant each `<module>-view` codename to the intended roles, or
+  set `allow_ungated_safe_methods = True` on a viewset whose reads are meant to stay open.
 - A test double that replaces `EnvoyQueryFilter.get_queryset` or `filter_queryset` must accept `include_shared` when the
   code under test passes it.
 
