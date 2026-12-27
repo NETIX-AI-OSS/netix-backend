@@ -42,7 +42,7 @@
 | `filters.named_base_filters()` | `[*NAMED_BASE_FILTERS, ...]` |
 | `testing.ClientResponse`, `client_response()`, the `client_response_factory` fixture | `types.SimpleNamespace` |
 | The `envoy_client` fixture | `testing.envoy_api_client(monkeypatch, identity=...)` |
-| The `envoy_request_factory` fixture | `testing.envoy_api_client(monkeypatch, mode="handler")`, or set `request.envoy` on an `APIRequestFactory` request |
+| The `envoy_request_factory` fixture | A DRF `APIRequestFactory`: pass `HTTP_AUTHORIZATION` when building the request, then set `request.envoy` on it. `testing.envoy_api_client` is not a drop-in replacement, because it sends the request and returns the response |
 | The `clear_envoy_cache` fixture | `django.core.cache.cache.clear()` |
 | `testing.SQLITE_MEMORY_DATABASES`, `testing.LOCMEM_CACHES` | `test_settings.test_overrides()` |
 
