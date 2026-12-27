@@ -198,6 +198,18 @@ def test_scoping_forwards_include_shared_only_when_the_caller_sets_it(db: Any, m
     assert ["include_shared" in kwargs for kwargs in seen] == [False, False]
 
 
+def test_shared_rows_need_an_explicit_include_shared(db: Any) -> None:
+    shared = ScopedWidget.objects.create(label="shared", organization_id=0)
+    mine = ScopedWidget.objects.create(label="mine", organization_id=TENANT)
+    ScopedWidget.objects.create(label="theirs", organization_id=99)
+    harness = ScopeHarness(FakeRequest({"organization": TENANT}))
+
+    assert list(harness._get_queryset_filter(ScopedWidget)) == [mine]
+    assert list(harness._scope_queryset(ScopedWidget.objects.all())) == [mine]
+    assert list(harness._get_queryset_filter(ScopedWidget, include_shared=True)) == [shared, mine]
+    assert list(harness._scope_queryset(ScopedWidget.objects.all(), include_shared=True)) == [shared, mine]
+
+
 def test_scoping_applies_the_additional_filter(db: Any) -> None:
     ScopedWidget.objects.create(label="keep", organization_id=TENANT)
     ScopedWidget.objects.create(label="drop", organization_id=TENANT)

@@ -7,8 +7,14 @@
 - **`custom_exception_handler` always answers `{"status_code": number, "messages": string[]}`.** This is the shape
   `NETIX_ERRORS_CONSISTENT_ENVELOPE = True` already gave. The library default was `False`, so the wire shape changes for
   a consumer that never set the flag: `messages` was a stringified Python list for validation errors and 404, and a bare
-  string for other errors. It is now a JSON array for every error, and a nested validation error carries its field path,
-  such as `"members[0].email: bad address"`.
+  string for other errors. It is now a JSON array for every error the handler answers, and a nested validation error
+  carries its field path, such as `"members[0].email: bad address"`. The replies of `RequestTimeoutMiddleware` do not
+  pass through the handler and are unchanged: `messages` is a single string there.
+- **List positions in a message are always written `[index]`.** This changes messages for a consumer that already set
+  `NETIX_ERRORS_CONSISTENT_ENVELOPE = True`. A `many=True` body gives `"[1].email: bad address"`; it was
+  `"1.email: ..."`, or `"email: ..."` with no row when DRF reports errors as a list. A `ListField` item gives
+  `"tags[0]: ..."`; it was `"tags.0: ..."`. A plain list of messages, such as `ValidationError(["a", "b"])`, gets no
+  index.
 - **`NETIX_ERRORS_DB_UNAVAILABLE_503` still defaults to `False`**; its 503 body is now an array as well.
 - **Soft delete no longer answers an empty 404.** `SoftDeleteMixin.destroy` and `AsyncSoftDeleteMixin.adestroy` let
   `Http404` reach the exception handler, so a missing or already deleted row gets the envelope.
@@ -18,6 +24,9 @@
 - **The `envoy-pyauth` floor is `>=4.0.0`** (was `>=2.0.0`). From 4.0.0 a safe method on a viewset with a
   `permission_module` needs `<module>-view`; older versions leave those reads open, so `EnvoyPermissionMixin` no longer
   accepts them. `include_shared` is passed straight through when it is set, and still left out when it is `None`.
+- **Tenant reads no longer include organization 0 for a consumer coming from `envoy-pyauth` 2.0.0.** That version added
+  organization 0's shared rows to every scoped queryset; since 3.0.0 a tenant sees only its own rows unless the call
+  passes `include_shared=True`. The new floor rules 2.0.0 out. Nothing changes for a consumer already on 3.0.0 or later.
 
 ### Removed
 
@@ -26,7 +35,7 @@
 | `exceptions.flatten_template`, `flatten_keyed`, `flatten_first_error`, `flatten_nested`, `flatten_sequence`, `first_error`, `FLATTENERS`, `Flattener`, `DEFAULT_FLATTENER`, `resolve_flattener`, `build_messages`, `render_messages` | `exceptions.consistent_messages(exc)` |
 | Settings `NETIX_ERRORS_CONSISTENT_ENVELOPE`, `NETIX_ERRORS_FLATTENER`, `NETIX_ERRORS_STRINGIFIED`, `NETIX_ERRORS_HTTP404_AS_LIST`, `NETIX_ERRORS_NON_VALIDATION_AS_LIST` | nothing; they are ignored, not an error |
 | `http.bind_django_settings`, `http.unbind_django_settings` (also in `http.retry`) | the `NETIX_HTTP_RETRIES` and `NETIX_HTTP_RETRY_BACKOFF` environment variables |
-| `http.healthz_view` (also in `http.health`) | `http.healthz_asgi` |
+| `http.healthz_view` (also in `http.health`) | `http.healthz_asgi`; under WSGI, a view returning `JsonResponse({"status": "ok"})` |
 | `netix_backend.registration` | the same names from `netix_backend.asgi.registration` |
 | `database.postgres_database(key_order=...)` | nothing; Django reads the alias by key |
 | `views.IncludeDeletedMixin.include_deleted_live_first` | an `order_by("is_deleted", ...)` in the viewset |
@@ -45,9 +54,10 @@
 
 ### Consumer follow-ups
 
-- Before the bump, check that every client reads `messages` as a JSON array. A consumer that already sets
-  `NETIX_ERRORS_CONSISTENT_ENVELOPE = True` sees no change in error bodies. Then delete the removed settings, any branch
-  on the flag, and tests that override it to `False`.
+- Before the bump, check that every client reads `messages` as a JSON array, and still accepts a string where the
+  service runs `RequestTimeoutMiddleware`. For a consumer that already sets `NETIX_ERRORS_CONSISTENT_ENVELOPE = True`,
+  only the list positions in messages change; check clients that match on the start of a message. Then delete the
+  removed settings, any branch on the flag, and tests that override it to `False`.
 - Remove `bind_django_settings()` before or together with the bump: the import fails at startup afterwards. Set
   `NETIX_HTTP_RETRIES` (and `NETIX_HTTP_RETRY_BACKOFF`) to the value the Django setting held, also in test settings that
   rely on `0` retries. Both steps work on v3.0.0 already.
@@ -56,6 +66,9 @@
   `/{id}/` operation of each export, and the clients built from it.
 - A consumer still on `envoy-pyauth` below 4.0.0 must first grant each `<module>-view` codename to the intended roles, or
   set `allow_ungated_safe_methods = True` on a viewset whose reads are meant to stay open.
+- A consumer still on `envoy-pyauth` 2.0.0 must also check each scoped model for rows that exist only under
+  organization 0: they disappear from tenant reads without an error. Copy them to the tenants, or pass
+  `include_shared=True` where a view is meant to show them.
 - A test double that replaces `EnvoyQueryFilter.get_queryset` or `filter_queryset` must accept `include_shared` when the
   code under test passes it.
 

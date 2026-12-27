@@ -11,7 +11,7 @@ One package, one version. Import only what you need, an unused subpackage costs 
 ```toml
 # pyproject.toml
 dependencies = [
-    "netix-backend @ git+https://github.com/NETIX-AI-OSS/netix-backend.git@v3.0.0",
+    "netix-backend @ git+https://github.com/NETIX-AI-OSS/netix-backend.git@v4.0.0",
 ]
 ```
 
@@ -68,9 +68,10 @@ See `CHANGELOG.md` for migration notes per release.
 
 `custom_exception_handler` always answers `{"status_code": number, "messages": string[]}`
 for validation, authentication, permission and missing-resource errors. Nested validation errors
-include their field path, such as `"members[0].email: bad address"`. Set
-`NETIX_ERRORS_DB_UNAVAILABLE_503 = True` to answer an unhandled database error with a 503 in the same
-shape; by default it propagates.
+include their field path, such as `"members[0].email: bad address"`; when the body itself is a list, the
+path starts at the row, such as `"[1].email: bad address"`. Set `NETIX_ERRORS_DB_UNAVAILABLE_503 = True`
+to answer an unhandled database error with a 503 in the same shape; by default it propagates.
+`RequestTimeoutMiddleware` answers outside DRF, and there `messages` is a single string.
 
 ## ASGI entrypoints
 
