@@ -22,12 +22,18 @@ def _iter_consistent_messages(value: Any, path: str = "") -> Iterator[str]:
     """Walk DRF error details without exposing Python list or dict representations."""
     if isinstance(value, dict):
         for key, item in value.items():
-            # DRF's generic keys describe the error, rather than a form field.
-            child_path = path if key in {"detail", "message"} else f"{path}.{key}" if path else str(key)
+            if isinstance(key, int):
+                # DRF keys the errors of a list serializer or ListField by row index.
+                child_path = f"{path}[{key}]"
+            elif key in {"detail", "message"}:
+                # DRF's generic keys describe the error, rather than a form field.
+                child_path = path
+            else:
+                child_path = f"{path}.{key}" if path else str(key)
             yield from _iter_consistent_messages(item, child_path)
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
-            child_path = f"{path}[{index}]" if path and isinstance(item, (dict, list, tuple)) else path
+            child_path = f"{path}[{index}]" if isinstance(item, (dict, list, tuple)) else path
             yield from _iter_consistent_messages(item, child_path)
     elif value is not None:
         message = str(value)

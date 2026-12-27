@@ -9,6 +9,7 @@ import pytest
 from django.db import DatabaseError, OperationalError
 from django.http import Http404
 from django.test import override_settings
+from rest_framework import serializers
 from rest_framework.exceptions import (
     APIException,
     MethodNotAllowed,
@@ -59,6 +60,37 @@ class TestEnvelope:
                 "members[1].email: missing",
             ],
         }
+
+    @pytest.mark.parametrize("as_dict", [True, False])
+    @pytest.mark.filterwarnings("ignore:The list-based error format")
+    def test_a_bulk_validation_error_names_the_failing_row(self, as_dict: bool) -> None:
+        class Row(serializers.Serializer[Any]):
+            email = serializers.EmailField()
+
+        rows = Row(data=[{"email": "a@example.com"}, {"email": "bad"}, {}], many=True)
+        with override_settings(REST_FRAMEWORK={"LIST_SERIALIZER_ERRORS_AS_DICT": as_dict}):
+            with pytest.raises(ValidationError) as caught:
+                rows.is_valid(raise_exception=True)
+        response = custom_exception_handler(caught.value, {})
+        assert response is not None
+        assert response.data == {
+            "status_code": 400,
+            "messages": ["[1].email: Enter a valid email address.", "[2].email: This field is required."],
+        }
+
+    @pytest.mark.parametrize(
+        ("detail", "messages"),
+        [
+            (["first", "second"], ["first", "second"]),
+            ([{"message": "bad row"}], ["[0]: bad row"]),
+            ([{"tags": [{"name": ["bad"]}]}], ["[0].tags[0].name: bad"]),
+            ([["bad"], {"name": "bad"}], ["[0]: bad", "[1].name: bad"]),
+            ({1: {"email": ["bad"]}}, ["[1].email: bad"]),
+            ({"tags": {0: ["bad"]}}, ["tags[0]: bad"]),
+        ],
+    )
+    def test_list_errors_index_rows_but_not_plain_messages(self, detail: Any, messages: list[str]) -> None:
+        assert consistent_messages(ValidationError(detail)) == messages
 
     def test_generic_message_key_is_not_treated_as_a_field(self) -> None:
         response = custom_exception_handler(ValidationError({"message": ["first", "second"]}), {})
