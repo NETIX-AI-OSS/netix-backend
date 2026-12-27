@@ -12,7 +12,7 @@ packages = ["netix_backend", "prospector_profile_netix"]
 
 [project]
 name = "netix-backend"
-version = "3.0.0"
+version = "4.0.0"
 description = "Shared Django/DRF base layer for NETIX backend services: soft-delete models, scoped viewsets, error envelope, HTTP retry transports, and env parsing."
 readme = "README.md"
 requires-python = ">=3.14,<4.0"
@@ -32,7 +32,7 @@ dependencies = [
     "certifi>=2026.10.19",
     "django-filter>=24.3",
     "httpx2>=2.18.1,<3",
-    "envoy-pyauth>=2.0.0",
+    "envoy-pyauth>=4.0.0",
     "msgpack>=1.1.2,<2",
 ]
 

@@ -1,4 +1,4 @@
-"""Health endpoints: the ASGI interceptor that answers above Django, and the plain view."""
+"""Health endpoint: the ASGI interceptor that answers above Django."""
 
 import json
 
@@ -55,9 +55,3 @@ async def test_healthz_asgi_honours_a_custom_path_and_body():
     assert recorder.forwarded
     await _call(app, {"type": "http", "path": "/livez/"}, recorder)
     assert recorder.messages[1]["body"] == b"alive"
-
-
-def test_healthz_view_returns_the_shared_envelope(rf):
-    response = health.healthz_view(rf.get("/healthz/"))
-    assert response.status_code == 200
-    assert json.loads(response.content) == {"status": "ok"}

@@ -11,7 +11,7 @@ import pytest
 # Loaded as a pytest11 plugin in every consumer repo, so module scope stays free of django and envoy imports.
 
 if TYPE_CHECKING:
-    from rest_framework.test import APIClient, APIRequestFactory
+    from rest_framework.test import APIClient
 
 DEFAULT_ENVOY_IDENTITY: Final[dict[str, Any]] = {
     "organization": 0,
@@ -41,12 +41,6 @@ EXPLICIT_MIDDLEWARE_PATH: Final[str] = "netix_backend.django.testing.ExplicitEnv
 _LAZY_MIDDLEWARE: Final[frozenset[str]] = frozenset(
     {"EnvoyTestAuthorizationMiddleware", "ExplicitEnvoyIdentityMiddleware"}
 )
-
-SQLITE_MEMORY_DATABASES: Final[dict[str, Any]] = {
-    "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
-}
-
-LOCMEM_CACHES: Final[dict[str, Any]] = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
 TEST_ENV_DEFAULTS: Final[dict[str, str]] = {
     "DJANGO_SECRET": "test-secret-key-not-for-production",
@@ -168,44 +162,6 @@ class UnmockedHTTPCall(RuntimeError):
     """Raised when a test reaches a real httpx2 or httpx transport instead of a mock."""
 
 
-class ClientResponse:
-    """The generated-client response stub nine repos hand-roll; extra keyword fields are kept as attributes."""
-
-    status_code: int
-    parsed: Any
-    content: bytes
-    text: str
-    results: list[Any]
-    count: int
-
-    def __init__(self, **fields: Any) -> None:
-        self.__dict__.update(fields)
-
-    def __repr__(self) -> str:
-        return f"ClientResponse({self.__dict__})"
-
-
-def client_response(
-    status_code: int = 200,
-    *,
-    parsed: Any = None,
-    content: bytes = b"",
-    text: str = "",
-    results: Sequence[Any] | None = None,
-    count: int | None = None,
-) -> ClientResponse:
-    """An openapi-python-client Response stand-in; ``count`` defaults to the length of ``results``."""
-    rows = [] if results is None else list(results)
-    return ClientResponse(
-        status_code=status_code,
-        parsed=parsed,
-        content=content,
-        text=text,
-        results=rows,
-        count=len(rows) if count is None else count,
-    )
-
-
 def envoy_api_client(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -309,51 +265,9 @@ def explicit_envoy_identity(monkeypatch: pytest.MonkeyPatch, netix_envoy_identit
 
 
 @pytest.fixture
-def client_response_factory() -> Any:
-    """notification-service's ``dummy_response``: build a generated-client response stub per call."""
-    return client_response
-
-
-@pytest.fixture
-def envoy_client(monkeypatch: pytest.MonkeyPatch, netix_envoy_identity: Mapping[str, Any]) -> APIClient:
-    """An APIClient whose every request resolves to ``netix_envoy_identity``; override that fixture to change caller."""
-    return envoy_api_client(monkeypatch, identity=netix_envoy_identity)
-
-
-@pytest.fixture
 def no_unmocked_http(monkeypatch: pytest.MonkeyPatch) -> None:
     """Not autouse: request it explicitly, or re-declare it autouse in the repo conftest that wants it everywhere."""
     block_http(monkeypatch)
-
-
-@pytest.fixture
-def clear_envoy_cache() -> Iterator[None]:
-    """Drop envoy-pyauth's positive /auth/me/ cache around the test; not autouse, because it clears every alias."""
-    from django.core.cache import cache
-
-    cache.clear()
-    yield
-    cache.clear()
-
-
-@pytest.fixture
-def envoy_request_factory(netix_envoy_identity: Mapping[str, Any]) -> APIRequestFactory:
-    """APIRequestFactory bypasses middleware, so this one stamps the identity and bearer middleware would attach."""
-    from rest_framework.test import APIRequestFactory
-
-    from netix_backend.django.testing_middleware import configured_bearer
-
-    identity = dict(netix_envoy_identity)
-    bearer = configured_bearer()
-
-    class EnvoyAPIRequestFactory(APIRequestFactory):
-        def request(self, **kwargs: Any) -> Any:
-            request: Any = super().request(**kwargs)
-            request.META.setdefault("HTTP_AUTHORIZATION", bearer)
-            request.envoy = dict(identity)
-            return request
-
-    return EnvoyAPIRequestFactory()
 
 
 def __getattr__(name: str) -> Any:

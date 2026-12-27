@@ -8,14 +8,12 @@ from drf_spectacular.types import OpenApiTypes
 
 from netix_backend.django.filters import (
     BASE_FILTERS,
-    NAMED_BASE_FILTERS,
     CharArrayFilter,
     CharInFilter,
     IntArrayFilter,
     NumberArrayFilter,
     NumberInFilter,
     base_filters,
-    named_base_filters,
 )
 from tests.models import ScopedWidget
 
@@ -74,4 +72,4 @@ def test_field_list_helpers_return_fresh_lists() -> None:
     fields.append("mutated")
     assert list(BASE_FILTERS) == ["id", "created_on"]
     assert base_filters() == ["id", "created_on"]
-    assert named_base_filters("organization_id") == [*NAMED_BASE_FILTERS, "organization_id"]
+    assert base_filters("organization_id") == ["id", "created_on", "organization_id"]

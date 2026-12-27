@@ -31,6 +31,8 @@ from django.db import models
 from django.http import HttpRequest, HttpResponse
 from django.utils.timezone import now
 
+from netix_backend.env import TRUTHY
+
 __all__ = [
     "HISTORY_QUERY_PARAM",
     "MAX_REASON_LENGTH",
@@ -60,7 +62,7 @@ SOURCE_UPLOAD = "upload"
 SOURCE_SYSTEM = "system"
 SOURCE_MOBILE = "mobile"
 
-TRUTHY_PARAM_VALUES = frozenset({"1", "true", "yes", "on"})
+TRUTHY_PARAM_VALUES = TRUTHY
 
 # Query parameter that opts a response into carrying ``change_history``.
 HISTORY_QUERY_PARAM = "include_history"

@@ -11,7 +11,7 @@ One package, one version. Import only what you need, an unused subpackage costs 
 ```toml
 # pyproject.toml
 dependencies = [
-    "netix-backend @ git+https://github.com/NETIX-AI-OSS/netix-backend.git@v3.0.0",
+    "netix-backend @ git+https://github.com/NETIX-AI-OSS/netix-backend.git@v4.0.0",
 ]
 ```
 
@@ -22,7 +22,7 @@ Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[e
 
 | Module | Contents |
 |---|---|
-| `netix_backend.env` | `env_bool`, `env_bool_strict`, `env_str`, `env_int`, `env_float`, `env_first`, `service_authorization`, importable without Django configured |
+| `netix_backend.env` | `env_bool`, `env_bool_strict`, `env_str`, `env_int`, `env_float`, `env_list`, `env_first`, `service_authorization`, importable without Django configured |
 | `netix_backend.http` | `RetryTransport` / `AsyncRetryTransport` / `RetryTransportWrapper`, `build_client`, `request_with_retry` / `post_with_retry`, `static_upload` / `static_fetch`, healthz helpers, importable without Django configured |
 | `netix_backend.asgi` | `RequestTimeoutMiddleware`, `LifespanWrapper` / `wrap`, `ServiceRegistrationASGI` / `ServiceRegistrationWSGI` / `trigger_service_registration`, `cors_headers`, `error_messages`, importable without Django configured |
 | `netix_backend.discovery` | `service_url(name, fallback_env)`, `discovered_urls()`, `frontend_origins()`, `reset_discovery_cache()`, peer base URLs from update-service's live registry, importable without Django configured |
@@ -43,12 +43,12 @@ Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[e
 | `netix_backend.django.change_history_schema` | `HISTORY_PARAMETER`, `history_parameter()`, `HISTORY_DESCRIPTION`, `REASON_PARAMETER`, `reason_parameter()`, `REASON_DESCRIPTION` (requires the `spectacular` extra) |
 | `netix_backend.django.views` | `BaseViewSet` and its mixins (scoping, tenant write pinning, atomic writes, soft delete, permissions); `include_deleted_schema()` needs the `spectacular` extra |
 | `netix_backend.django.views_aio` | `AsyncBaseViewSet` (requires the `async` extra) |
-| `netix_backend.django.exceptions` | `custom_exception_handler` + message flatteners, behind `NETIX_ERRORS_*` settings |
+| `netix_backend.django.exceptions` | `custom_exception_handler`, `consistent_messages()`, the opt-in `NETIX_ERRORS_DB_UNAVAILABLE_503` setting |
 | `netix_backend.django.pagination` | `limit_offset_pagination()` factory, `BaseLimitOffsetPagination`, `BigLimitOffsetPagination` |
 | `netix_backend.django.serializers` | `BASE_FIELDS`, `NAMED_BASE_FIELDS`, `NamedBaseSerializer`, `ChangeHistorySerializerMixin`, `ChangeHistoryEntrySerializer`, `ChangeHistoryChangeSerializer` |
 | `netix_backend.django.filters` | `CharArrayFilter`, `CharInFilter`, `NumberInFilter`, `IntArrayFilter`, `NumberArrayFilter`, `BASE_FILTERS` (requires the `spectacular` extra) |
 | `netix_backend.django.schema` | `AsyncActionAutoSchema`, `XlsxExportAutoSchema`, `XLSX_BINARY_RESPONSE` (requires the `spectacular` extra) |
-| `netix_backend.django.excel` | envoy-free export core: style presets, `ExcelExportViewSet`, `DocumentedExcelViewSet` (requires the `excel` extra) |
+| `netix_backend.django.excel` | envoy-free, list-only export core: style presets, `ExcelExportViewSet`, `DocumentedExcelViewSet` (requires the `excel` extra) |
 | `netix_backend.django.excel_envoy` | `ScopedExcelViewSet` (= `BaseExcelViewSet`), scoping on top of the excel core |
 | `netix_backend.django.excel_aio` | `AsyncExcelViewSet` (requires the `excel` and `async` extras) |
 | `netix_backend.django.db_timeout` | `install()` / `statement_timeout_ms()`, per-connection Postgres `statement_timeout` |
@@ -57,7 +57,7 @@ Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[e
 | `netix_backend.django.cache_client` | `DefaultClient`, `SentinelClient`: `django_redis` clients that treat an unreadable entry as a miss |
 | `netix_backend.django.cache_upgrade` | `python -m netix_backend.django.cache_upgrade PREFIX...`: copies old-format sessions and similar state to the current key version |
 | `netix_backend.django.org_bootstrap` | `build_org_bootstrap_view()`, `CloneError`, the `ClonePrimitives` / `TeardownPrimitives` protocols |
-| `netix_backend.django.testing` | `unscoped_envoy` / `explicit_envoy_identity` / `envoy_client` / `no_unmocked_http` / `clear_envoy_cache` / `envoy_request_factory` fixtures, `client_response()`, `envoy_api_client()`, `block_http()`, `swap_auth_middleware()`, `platform_test_identity()`, `assert_timeout_invariant()`, the two test middlewares (`NETIX_TEST_ENVOY_HEADER_GUARD`) |
+| `netix_backend.django.testing` | `unscoped_envoy` / `explicit_envoy_identity` / `netix_envoy_identity` / `no_unmocked_http` fixtures, `envoy_api_client()`, `block_http()`, `swap_auth_middleware()`, `platform_test_identity()`, `assert_timeout_invariant()`, the two test middlewares (`NETIX_TEST_ENVOY_HEADER_GUARD`) |
 
 `BaseViewSet` scopes reads through `model_queryset` (or an explicit `_get_queryset_filter()` call in a
 `get_queryset` override). A plain DRF `queryset = …` attribute is handed back unscoped, exactly as in the
@@ -66,14 +66,12 @@ services today, declare `model_queryset` to get organization scoping.
 Behavioral knobs default to what the fleet ships today; behavior changes are opt-in per service.
 See `CHANGELOG.md` for migration notes per release.
 
-For a uniform DRF error response, set `NETIX_ERRORS_CONSISTENT_ENVELOPE = True` in
-the consuming service. The response is `{"status_code": number, "messages": string[]}`
-for validation, authentication, permission, missing-resource and opted-in database
-errors. Nested validation errors include their field path, such as
-`"members[0].email: bad address"`. This switch takes precedence over the legacy
-`NETIX_ERRORS_FLATTENER`, `NETIX_ERRORS_STRINGIFIED`,
-`NETIX_ERRORS_HTTP404_AS_LIST`, and `NETIX_ERRORS_NON_VALIDATION_AS_LIST` settings.
-The default remains unchanged so consumers can deploy a compatible frontend first.
+`custom_exception_handler` always answers `{"status_code": number, "messages": string[]}`
+for validation, authentication, permission and missing-resource errors. Nested validation errors
+include their field path, such as `"members[0].email: bad address"`; when the body itself is a list, the
+path starts at the row, such as `"[1].email: bad address"`. Set `NETIX_ERRORS_DB_UNAVAILABLE_503 = True`
+to answer an unhandled database error with a 503 in the same shape; by default it propagates.
+`RequestTimeoutMiddleware` answers outside DRF, and there `messages` is a single string.
 
 ## ASGI entrypoints
 

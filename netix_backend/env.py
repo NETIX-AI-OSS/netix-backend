@@ -157,6 +157,16 @@ def env_float(name: str, default: float) -> float:
         raise ConfigurationError(f"{name}={raw!r} is not a number") from exc
 
 
+def env_list(name: str, default: list[str] | tuple[str, ...] = (), *, required: bool = False) -> list[str]:
+    """Read a comma-separated variable as stripped, non-blank items; a value of only commas counts as empty."""
+    items = [item.strip() for item in (_lookup(name) or "").split(",") if item.strip()]
+    if items:
+        return items
+    if required:
+        raise ConfigurationError(f"Missing required environment variable {name}")
+    return list(default)
+
+
 def service_authorization(*env_names: str, fallback: str = "USER_SVC_AUTH") -> str:
     """Return the pod's own credential; never "" because envoy-pyauth reads a header-less call as org 0 superuser."""
     names = (*env_names, fallback) if fallback else env_names
@@ -178,6 +188,7 @@ __all__ = (
     "env_first",
     "env_float",
     "env_int",
+    "env_list",
     "env_str",
     "parse_bool",
     "service_authorization",

@@ -8,6 +8,7 @@ from typing import Any
 
 import openpyxl
 import pytest
+from django.urls import NoReverseMatch, Resolver404, resolve, reverse
 from rest_framework.test import APIClient
 
 from netix_backend.django import excel as excel_module
@@ -39,11 +40,10 @@ def widget(db: Any) -> ScopedWidget:
     return ScopedWidget.objects.create(label="exported", organization_id=TENANT)
 
 
-def _sheet_values(content: bytes) -> list[tuple[Any, ...]]:
-    workbook = openpyxl.load_workbook(io.BytesIO(content))
-    sheet = workbook.active
+def _cells(content: bytes) -> set[Any]:
+    sheet = openpyxl.load_workbook(io.BytesIO(content)).active
     assert sheet is not None
-    return list(sheet.iter_rows(values_only=True))
+    return {cell for row in sheet.iter_rows(values_only=True) for cell in row}
 
 
 def _declared_responses(handler: Any) -> dict[Any, Any]:
@@ -54,37 +54,44 @@ def _declared_responses(handler: Any) -> dict[Any, Any]:
 
 
 @pytest.mark.parametrize("endpoint", ["/api/excel/", "/api/async-excel/"])
-def test_sync_and_async_exports_render_spreadsheets_for_list_and_retrieve(
-    client: APIClient, widget: ScopedWidget, endpoint: str
-) -> None:
+def test_sync_and_async_exports_render_spreadsheets(client: APIClient, widget: ScopedWidget, endpoint: str) -> None:
     listed = client.get(endpoint, **ENVOY)
     assert listed.status_code == 200
     assert listed.content[:2] == b"PK"
     assert listed["content-disposition"] == "attachment; filename=export.xlsx"
+    assert "exported" in _cells(listed.content)
 
-    detail = client.get(f"{endpoint}{widget.pk}/", **ENVOY)
-    assert detail.status_code == 200
-    assert detail.content[:2] == b"PK"
+
+@pytest.mark.parametrize("basename", ["excel", "excel-unscoped", "async-excel"])
+def test_exports_route_no_detail_url(client: APIClient, widget: ScopedWidget, basename: str) -> None:
+    assert reverse(f"{basename}-list") == f"/api/{basename}/"
+    with pytest.raises(NoReverseMatch):
+        reverse(f"{basename}-detail", args=[widget.pk])
+    with pytest.raises(Resolver404):
+        resolve(f"/api/{basename}/{widget.pk}/")
 
 
 def test_exports_are_organization_scoped(client: APIClient, widget: ScopedWidget) -> None:
-    other = ScopedWidget.objects.create(label="theirs", organization_id=99)
-    assert client.get(f"/api/excel/{other.pk}/", **ENVOY).status_code == 404
+    ScopedWidget.objects.create(label="theirs", organization_id=99)
+    response = client.get("/api/excel/", **ENVOY)
+    assert response.status_code == 200
+    cells = _cells(response.content)
+    assert "exported" in cells
+    assert "theirs" not in cells
 
 
 def test_the_unscoped_core_exports_rows_across_organizations(client: APIClient, widget: ScopedWidget) -> None:
     ScopedWidget.objects.create(label="theirs", organization_id=99)
     response = client.get("/api/excel-unscoped/", **ENVOY)
     assert response.status_code == 200
-    flat_cells = {cell for row in _sheet_values(response.content) for cell in row}
-    assert {"exported", "theirs"}.issubset(flat_cells)
+    assert {"exported", "theirs"}.issubset(_cells(response.content))
 
 
 @pytest.mark.parametrize(
     ("viewset", "handlers"),
     [
-        (BaseExcelViewSet, (BaseExcelViewSet.list, BaseExcelViewSet.retrieve)),
-        (AsyncExcelViewSet, (AsyncExcelViewSet.list, AsyncExcelViewSet.alist, AsyncExcelViewSet.aretrieve)),
+        (BaseExcelViewSet, (BaseExcelViewSet.list,)),
+        (AsyncExcelViewSet, (AsyncExcelViewSet.list, AsyncExcelViewSet.alist)),
     ],
 )
 def test_binary_response_schema_is_declared_on_documented_viewsets(viewset: Any, handlers: tuple[Any, ...]) -> None:

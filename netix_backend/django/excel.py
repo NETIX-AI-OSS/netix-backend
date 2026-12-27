@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final
 from drf_excel.mixins import XLSXFileMixin
 from drf_excel.renderers import XLSXRenderer
 from drf_spectacular.utils import extend_schema
+from rest_framework.mixins import ListModelMixin
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.viewsets import ReadOnlyModelViewSet
+from rest_framework.viewsets import GenericViewSet
 
 from netix_backend.django.pagination import BigLimitOffsetPagination
 from netix_backend.django.schema import XLSX_BINARY_RESPONSE, XlsxExportAutoSchema
@@ -90,8 +91,8 @@ class ExcelExportMixin:
     body: ClassVar[dict[str, Any]] = _DEFAULT_STYLE["body"]
 
 
-# Read-only xlsx export with no organization scoping and no OpenAPI opinion; the smallest adoptable base.
-class ExcelExportViewSet(ExcelExportMixin, XLSXFileMixin, ReadOnlyModelViewSet[Any]):
+# List-only xlsx export with no organization scoping and no OpenAPI opinion; the smallest adoptable base.
+class ExcelExportViewSet(ExcelExportMixin, XLSXFileMixin, ListModelMixin, GenericViewSet[Any]):
     pass
 
 
@@ -102,10 +103,6 @@ class DocumentedExcelViewSet(ExcelExportViewSet):
     @extend_schema(responses={200: XLSX_BINARY_RESPONSE})
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         return super().list(request, *args, **kwargs)
-
-    @extend_schema(responses={200: XLSX_BINARY_RESPONSE})
-    def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        return super().retrieve(request, *args, **kwargs)
 
 
 def __getattr__(name: str) -> Any:

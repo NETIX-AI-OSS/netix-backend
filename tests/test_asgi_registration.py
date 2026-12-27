@@ -281,10 +281,3 @@ def test_the_wsgi_wrapper_triggers_and_delegates(monkeypatch):
     assert wrapper(environ, start_response) == [b"ok"]
     assert triggers == [True]
     assert delegated == [(environ, start_response)]
-
-
-def test_the_module_is_re_exported_for_wsgi_only_services():
-    from netix_backend import registration as top_level
-
-    assert top_level.trigger_service_registration is registration.trigger_service_registration
-    assert top_level.ServiceRegistrationWSGI is registration.ServiceRegistrationWSGI

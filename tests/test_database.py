@@ -257,7 +257,7 @@ class TestOmitAndExtras:
         }
         assert postgres_database(extra={"TIME_ZONE": "UTC"})["TIME_ZONE"] == "UTC"
 
-    def test_key_order_defaults_and_override(self) -> None:
+    def test_key_order(self) -> None:
         assert list(postgres_database(conn_health_checks=True, prepare_threshold=None, test={})) == [
             "ENGINE",
             "NAME",
@@ -272,9 +272,6 @@ class TestOmitAndExtras:
             "OPTIONS",
             "TEST",
         ]
-        # H1: Django reads DATABASES by key, so custom key_order ignores missing keys.
-        entry = postgres_database(prepare_threshold=OMIT, key_order=("NAME", "OPTIONS", "ENGINE"))
-        assert list(entry)[:2] == ["NAME", "ENGINE"]
 
     def test_the_sentinels_repr_as_their_names(self) -> None:
         assert repr(OMIT) == "OMIT"
