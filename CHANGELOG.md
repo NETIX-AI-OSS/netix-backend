@@ -1,5 +1,35 @@
 # Changelog
 
+## v4.1.0: 2026-12-28
+
+Additive: pieces that services have carried as their own copies. No existing name, default or dependency floor changes.
+
+### Added
+
+- **`django.testing.ErrorEnvelopeContract`**: subclass it to check the error envelope through the service's own DRF
+  settings, including the opt-in database 503 and that unhandled errors still reach Django.
+- **`django.pydantic_bridge`**, with the new `pydantic` extra: `PydanticReadMixin` dumps serializer reads through
+  pydantic and leaves whatever it cannot reproduce on DRF.
+- **`django.db_resilience`**: `is_transient_db_error()`, `TRANSIENT_DB_ERRORS`, `close_stale_connections()`.
+  `match_read_only_message=True` also retries an `InternalError` that only says "read-only transaction".
+- **`throughput` and `django.throughput`**, with the new `throughput` extra: the Redis recorder and reader (key format
+  `wtp_{worker}_{minute}` and `wtp_workers`), and `build_worker_throughput_view()` with its serializers.
+- **`django.schema.aggregation_query_parameters()`**.
+
+### Consumer follow-ups
+
+A local copy can differ from the shared version. Check these before deleting it.
+
+- Pydantic bridge: `CharField` and string choices are converted with `str()`; a subclass that overrides
+  `to_representation` is serialized row by row; two fields may share one source; the field set is per request; a `None`
+  attribute or list item is `null`; a method `source` is called; datetimes follow the current timezone; `ReadOnlyField`,
+  `DictField`, fields with non-default output options and field subclasses that override `to_representation` stay on
+  DRF; `many=True` accepts `allow_empty`, `max_length` and `min_length`.
+- Throughput: the client is a `redis_factory`; a service that switches it from a Django setting passes `enabled=`;
+  `WORKER_THROUGHPUT_ENABLED` is read with `env_bool`, so `1` and `yes` now mean on and only false spellings turn it
+  off. The endpoint answers 403 to a caller with no resolved organization, where a copy could list every worker. Pass
+  `wording=ThroughputWording(...)` to keep a published schema unchanged.
+
 ## v4.0.0: 2026-12-26
 
 ### Changed (breaking)

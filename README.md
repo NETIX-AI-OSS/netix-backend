@@ -16,7 +16,8 @@ dependencies = [
 ```
 
 Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[excel]` (xlsx export),
-`[otel]` (OpenTelemetry bootstrap).
+`[otel]` (OpenTelemetry bootstrap), `[pydantic]` (serializer read path), `[throughput]` (worker counters and their
+endpoint).
 
 ## Layout
 
@@ -27,6 +28,7 @@ Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[e
 | `netix_backend.asgi` | `RequestTimeoutMiddleware`, `LifespanWrapper` / `wrap`, `ServiceRegistrationASGI` / `ServiceRegistrationWSGI` / `trigger_service_registration`, `cors_headers`, `error_messages`, importable without Django configured |
 | `netix_backend.discovery` | `service_url(name, fallback_env)`, `discovered_urls()`, `frontend_origins()`, `reset_discovery_cache()`, peer base URLs from update-service's live registry, importable without Django configured |
 | `netix_backend.asgi.testing` | `RequestTimeoutContract` (subclass it), `slow_app`, `drive`, `ServerCycle`, `HangUpCycle`, `django_scope`, `slow_view`, the opt-in assertions |
+| `netix_backend.throughput` | `ThroughputRecorder`, `ThroughputReader`, `resolve_worker_name()`, `minute_key()`, per-worker counters in Redis, importable without Django configured (requires the `throughput` extra) |
 | `netix_backend.observability.otel` | `configure()`, `is_configured()`, `reset_for_tests()`, OTel bootstrap, importable without the SDK (needs the `otel` extra to actually trace) |
 | `netix_backend.observability.otel_middleware` | `AsyncDjangoMiddleware`, OTel's Django middleware made async-capable; `configure()` installs it, needs the `otel` extra |
 | `netix_backend.observability.logging` | `logging_config()` dictConfig factory, `CONSOLE_FORMAT`, `TRACE_ID_FIELDS`, `TRACE_ID_DEFAULTS`, `ContextFormatter`, `log_context` |
@@ -41,13 +43,16 @@ Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[e
 | `netix_backend.django.models` | `BaseModel`, `NamedBaseModel`, `SluggedNamedBaseModel`, `CompactNamedBaseModel`, `BaseManager`, `CloneProvenanceMixin`, `organization_scoped()` |
 | `netix_backend.django.change_history` | `ChangeHistoryModel`, `ChangeActor`, `ChangeHistoryActorMiddleware`, `actor_context` / `get_actor` / `set_actor` / `reset_actor`, `reason_context` / `reason_from_query` / `normalize_reason`, `history_requested`, `json_safe`, the `SOURCE_*` constants, the on-row audit trail, runtime only |
 | `netix_backend.django.change_history_schema` | `HISTORY_PARAMETER`, `history_parameter()`, `HISTORY_DESCRIPTION`, `REASON_PARAMETER`, `reason_parameter()`, `REASON_DESCRIPTION` (requires the `spectacular` extra) |
+| `netix_backend.django.db_resilience` | `is_transient_db_error()`, `TRANSIENT_DB_ERRORS`, `close_stale_connections()`, for worker loops |
+| `netix_backend.django.pydantic_bridge` | `PydanticReadMixin`, `PydanticListSerializer`, `describe()`, pydantic read path for DRF serializers (requires the `pydantic` extra) |
+| `netix_backend.django.throughput` | `build_worker_throughput_view()`, `ThroughputWording`, `worker_throughput_serializer()` (requires the `throughput` extra) |
 | `netix_backend.django.views` | `BaseViewSet` and its mixins (scoping, tenant write pinning, atomic writes, soft delete, permissions); `include_deleted_schema()` needs the `spectacular` extra |
 | `netix_backend.django.views_aio` | `AsyncBaseViewSet` (requires the `async` extra) |
 | `netix_backend.django.exceptions` | `custom_exception_handler`, `consistent_messages()`, the opt-in `NETIX_ERRORS_DB_UNAVAILABLE_503` setting |
 | `netix_backend.django.pagination` | `limit_offset_pagination()` factory, `BaseLimitOffsetPagination`, `BigLimitOffsetPagination` |
 | `netix_backend.django.serializers` | `BASE_FIELDS`, `NAMED_BASE_FIELDS`, `NamedBaseSerializer`, `ChangeHistorySerializerMixin`, `ChangeHistoryEntrySerializer`, `ChangeHistoryChangeSerializer` |
 | `netix_backend.django.filters` | `CharArrayFilter`, `CharInFilter`, `NumberInFilter`, `IntArrayFilter`, `NumberArrayFilter`, `BASE_FILTERS` (requires the `spectacular` extra) |
-| `netix_backend.django.schema` | `AsyncActionAutoSchema`, `XlsxExportAutoSchema`, `XLSX_BINARY_RESPONSE` (requires the `spectacular` extra) |
+| `netix_backend.django.schema` | `AsyncActionAutoSchema`, `XlsxExportAutoSchema`, `XLSX_BINARY_RESPONSE`, `aggregation_query_parameters()` (requires the `spectacular` extra) |
 | `netix_backend.django.excel` | envoy-free, list-only export core: style presets, `ExcelExportViewSet`, `DocumentedExcelViewSet` (requires the `excel` extra) |
 | `netix_backend.django.excel_envoy` | `ScopedExcelViewSet` (= `BaseExcelViewSet`), scoping on top of the excel core |
 | `netix_backend.django.excel_aio` | `AsyncExcelViewSet` (requires the `excel` and `async` extras) |
@@ -57,7 +62,7 @@ Extras: `[spectacular]` (OpenAPI schema helpers), `[async]` (adrf viewsets), `[e
 | `netix_backend.django.cache_client` | `DefaultClient`, `SentinelClient`: `django_redis` clients that treat an unreadable entry as a miss |
 | `netix_backend.django.cache_upgrade` | `python -m netix_backend.django.cache_upgrade PREFIX...`: copies old-format sessions and similar state to the current key version |
 | `netix_backend.django.org_bootstrap` | `build_org_bootstrap_view()`, `CloneError`, the `ClonePrimitives` / `TeardownPrimitives` protocols |
-| `netix_backend.django.testing` | `unscoped_envoy` / `explicit_envoy_identity` / `netix_envoy_identity` / `no_unmocked_http` fixtures, `envoy_api_client()`, `block_http()`, `swap_auth_middleware()`, `platform_test_identity()`, `assert_timeout_invariant()`, the two test middlewares (`NETIX_TEST_ENVOY_HEADER_GUARD`) |
+| `netix_backend.django.testing` | `unscoped_envoy` / `explicit_envoy_identity` / `netix_envoy_identity` / `no_unmocked_http` fixtures, `envoy_api_client()`, `block_http()`, `swap_auth_middleware()`, `platform_test_identity()`, `assert_timeout_invariant()`, `ErrorEnvelopeContract` (subclass it), the two test middlewares (`NETIX_TEST_ENVOY_HEADER_GUARD`) |
 
 `BaseViewSet` scopes reads through `model_queryset` (or an explicit `_get_queryset_filter()` call in a
 `get_queryset` override). A plain DRF `queryset = …` attribute is handed back unscoped, exactly as in the
@@ -192,6 +197,31 @@ the hang-up a service's own stack should survive.
 `logging_config()` keeps the `defaults={"otelTraceID": "0", "otelSpanID": "0"}` that stops the
 formatter raising on every record when tracing is off; without it Loki loses the line entirely
 and cannot join to Tempo.
+
+## Shared helpers for workers and tests
+
+```python
+# tests/test_error_envelope.py: sends real DRF requests through the service's settings.
+class TestErrorEnvelope(ErrorEnvelopeContract):
+    database_errors_answer_503 = True  # only with NETIX_ERRORS_DB_UNAVAILABLE_503
+
+
+# A worker loop.
+try:
+    close_stale_connections()
+    poll()
+except TRANSIENT_DB_ERRORS as exc:
+    if not is_transient_db_error(exc):
+        raise
+    close_stale_connections(force=True)
+
+# Throughput: pass the client in, as a factory that is called on first use.
+recorder = ThroughputRecorder(resolve_worker_name("ingest"), redis_factory=get_client)
+view = build_worker_throughput_view(ThroughputReader(redis_factory=get_client))
+```
+
+A test settings module that replaces `REST_FRAMEWORK["EXCEPTION_HANDLER"]` returns production's value from
+`ErrorEnvelopeContract.rest_framework_settings()`.
 
 ## Statement timeout
 
