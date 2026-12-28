@@ -229,3 +229,18 @@ def test_no_view_mro_class_carries_a_docstring() -> None:
         org_bootstrap.build_org_bootstrap_view(clone=lambda target_org, **_: {}, teardown=lambda target_org: {}),
     ):
         assert cls.__dict__.get("__doc__") is None, f"{cls.__name__} docstring leaks into OpenAPI descriptions"
+
+
+def test_aggregation_query_parameters_are_fresh_and_in_publishing_order() -> None:
+    from netix_backend.django.schema import aggregation_query_parameters
+
+    parameters = aggregation_query_parameters()
+    assert [(item["name"], item["required"], item["schema"]["type"]) for item in parameters] == [
+        ("aggregation", True, "string"),
+        ("groupBy", False, "string"),
+        ("organization_id", False, "integer"),
+        ("organization_id__in", False, "string"),
+    ]
+    assert {item["in"] for item in parameters} == {"query"}
+    parameters[0]["schema"]["type"] = "changed"
+    assert aggregation_query_parameters()[0]["schema"] == {"type": "string"}
