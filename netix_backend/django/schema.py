@@ -17,6 +17,33 @@ XLSX_BINARY_RESPONSE = OpenApiResponse(
 )
 
 
+def aggregation_query_parameters() -> list[dict[str, Any]]:
+    """The raw query parameters an aggregation action publishes; a fresh list, so a schema may edit it.
+
+    Only the list is shared: one service replaces an operation's parameters with it, another appends it.
+    """
+    return [
+        {
+            "name": name,
+            "in": "query",
+            "required": required,
+            "description": description,
+            "schema": {"type": kind},
+        }
+        for name, required, description, kind in (
+            ("aggregation", True, "Aggregation method", "string"),
+            ("groupBy", False, "Group by specified field", "string"),
+            ("organization_id", False, "Filter based on organization id", "integer"),
+            (
+                "organization_id__in",
+                False,
+                "Filter based on multiple organization id (string with comma separated values 1,2,3)",
+                "string",
+            ),
+        )
+    ]
+
+
 class AsyncActionAutoSchema(AutoSchema):
     """AutoSchema that understands adrf's async action names."""
 

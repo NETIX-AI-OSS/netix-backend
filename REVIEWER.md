@@ -9,7 +9,7 @@ A bug ships to the whole fleet on the next pin bump. Worst failures: a loosened 
 - `netix_backend/django/views_aio.py`, `excel*.py`, `org_scope.py` (`SuperuserOrgScopeMixin`), `org_bootstrap.py`
 - `netix_backend/django/models.py` abstract bases and `BaseManager`; `change_history.py` `ChangeHistoryModel`; `exceptions.py` `custom_exception_handler`; `db_timeout.py`; `cache.py`
 - `netix_backend/django/testing.py` pytest11 plugin (entry point in `pyproject.toml`); `testing_middleware.py` test-only Envoy middlewares; `test_settings.py`
-- Django-free modules: `netix_backend/env.py`, `netix_backend/http/`, `netix_backend/asgi/`, `netix_backend/discovery.py`, `netix_backend/cloning.py`, `netix_backend/database.py`, `netix_backend/observability/`
+- Django-free modules: `netix_backend/env.py`, `netix_backend/http/`, `netix_backend/asgi/`, `netix_backend/discovery.py`, `netix_backend/cloning.py`, `netix_backend/database.py`, `netix_backend/throughput.py`, `netix_backend/observability/`
 - `tests/test_<module>.py`, `tests/settings.py`
 - Release: `pyproject.toml` `[project].version`, `CHANGELOG.md`, `.github/workflows/release.yml`; never review `uv.lock`
 

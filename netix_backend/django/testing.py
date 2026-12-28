@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal
 
 import pytest
 
@@ -242,6 +242,84 @@ def block_http(monkeypatch: pytest.MonkeyPatch, *, allow: Sequence[str] = ()) ->
         except ImportError:
             continue
         _guard_transports(monkeypatch, module, permitted)
+
+
+# Subclass this in a service's test module as `class TestErrorEnvelope(ErrorEnvelopeContract): pass`.
+class ErrorEnvelopeContract:
+    """Each check sends a request through DRF, so a service that stops configuring the handler fails it."""
+
+    # Set where the service turns NETIX_ERRORS_DB_UNAVAILABLE_503 on.
+    database_errors_answer_503: ClassVar[bool] = False
+
+    def rest_framework_settings(self) -> Mapping[str, Any]:
+        """REST_FRAMEWORK keys laid over the active ones, for test settings that drop production's handler."""
+        return {}
+
+    def send_error(self, error: Exception) -> Any:
+        """The rendered response to a GET on a view that raises *error*; an unhandled error propagates."""
+        from django.conf import settings
+        from django.test import override_settings
+        from rest_framework.test import APIRequestFactory
+        from rest_framework.views import APIView
+
+        class FailingView(APIView):
+            authentication_classes = []
+            permission_classes = []
+            throttle_classes = []
+
+            def get(self, request: Any) -> Any:
+                raise error
+
+        overlay = {**getattr(settings, "REST_FRAMEWORK", {}), **self.rest_framework_settings()}
+        with override_settings(REST_FRAMEWORK=overlay):
+            response = FailingView.as_view()(APIRequestFactory().get("/contract/", HTTP_ACCEPT="application/json"))
+            response.render()
+        return response
+
+    def assert_envelope(self, response: Any, status_code: int, messages: list[str]) -> None:
+        import json
+
+        assert response.status_code == status_code
+        assert json.loads(response.content) == {"status_code": status_code, "messages": messages}
+
+    def test_nested_validation_keeps_every_message_and_path(self) -> None:
+        from rest_framework.exceptions import ValidationError
+
+        error = ValidationError({"members": [{"email": ["required", "invalid"]}]})
+        self.assert_envelope(self.send_error(error), 400, ["members[0].email: required", "members[0].email: invalid"])
+
+    def test_a_missing_resource_uses_the_envelope(self) -> None:
+        from django.http import Http404
+
+        self.assert_envelope(self.send_error(Http404()), 404, ["404: Resource not found"])
+
+    def test_a_permission_error_uses_the_envelope(self) -> None:
+        from rest_framework.exceptions import PermissionDenied
+
+        self.assert_envelope(self.send_error(PermissionDenied("denied")), 403, ["denied"])
+
+    def test_throttling_keeps_the_retry_header(self) -> None:
+        from rest_framework.exceptions import Throttled
+
+        error = Throttled(wait=10)
+        response = self.send_error(error)
+        self.assert_envelope(response, 429, [str(error.detail)])
+        assert response["Retry-After"] == "10"
+
+    def test_a_database_error(self) -> None:
+        """Answered with a detail-free 503 where the service opted in, and left to Django otherwise."""
+        from django.db import OperationalError
+
+        error = OperationalError("connection refused")
+        if self.database_errors_answer_503:
+            self.assert_envelope(self.send_error(error), 503, ["Service temporarily unavailable"])
+            return
+        with pytest.raises(OperationalError):
+            self.send_error(error)
+
+    def test_an_unhandled_error_reaches_django(self) -> None:
+        with pytest.raises(RuntimeError, match="boom"):
+            self.send_error(RuntimeError("boom"))
 
 
 @pytest.fixture
