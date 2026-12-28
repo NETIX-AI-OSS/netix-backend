@@ -22,9 +22,11 @@ A local copy can differ from the shared version. Check these before deleting it.
 
 - Pydantic bridge: `CharField` and string choices are converted with `str()`; a subclass that overrides
   `to_representation` is serialized row by row; two fields may share one source; the field set is per request; a `None`
-  attribute or list item is `null`; a method `source` is called; datetimes follow the current timezone; `ReadOnlyField`,
+  attribute or list item is `null`; an attribute the instance lacks gets DRF's default, omission or error, not `null`; a
+  method `source` is called; datetimes, naive ones included, follow the current timezone; integers, booleans, choices
+  and times are converted by DRF's own field, so loosely typed values no longer fail; `JSONField`, `ReadOnlyField`,
   `DictField`, fields with non-default output options and field subclasses that override `to_representation` stay on
-  DRF; `many=True` accepts `allow_empty`, `max_length` and `min_length`.
+  DRF; `Meta.list_serializer_class` is used; `many=True` accepts `allow_empty`, `max_length` and `min_length`.
 - Throughput: the client is a `redis_factory`; a service that switches it from a Django setting passes `enabled=`;
   `WORKER_THROUGHPUT_ENABLED` is read with `env_bool`, so `1` and `yes` now mean on and only false spellings turn it
   off. The endpoint answers 403 to a caller with no resolved organization, where a copy could list every worker. Pass

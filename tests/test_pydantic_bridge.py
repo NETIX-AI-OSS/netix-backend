@@ -323,3 +323,61 @@ def test_fields_drf_would_render_differently_stay_on_drf() -> None:
     mapped, unmapped = describe(FallbackSerializer)
     assert not mapped
     assert len(unmapped) == 8
+
+
+def _pair(field: Any) -> tuple[type, type]:
+    """The same one-field serializer with the bridge on and off."""
+    on = type("One", (PydanticReadMixin, serializers.Serializer), {"x": field})
+    return on, type("Off", (on,), {"pydantic_read": False})
+
+
+@pytest.mark.parametrize(
+    ("field", "values"),
+    [
+        (serializers.IntegerField(), [3.7, Decimal("3.5"), "3", True]),
+        (serializers.BooleanField(), [2, "", 1.5, "yes"]),
+        (serializers.BooleanField(allow_null=True), ["", "null"]),
+        (serializers.ChoiceField(choices=[1, 2]), ["1", "", "gone"]),
+        (serializers.ChoiceField(choices=["a", "b"]), ["", "gone", 5]),
+        (serializers.DateTimeField(), [NOW.replace(tzinfo=None), "2026-01-02 03:04"]),
+        (serializers.TimeField(), ["03:04", dt.time(3, 4, tzinfo=dt.UTC)]),
+        (serializers.DecimalField(max_digits=10, decimal_places=2), [Decimal("NaN"), 1.005, " 2.5 "]),
+        (serializers.DecimalField(max_digits=40, decimal_places=10), [Decimal("123456789012345678901234567890.5")]),
+        (serializers.DecimalField(max_digits=None, decimal_places=None), [Decimal("1E+3")]),
+        (serializers.JSONField(), [{"a": Decimal("1.10"), "b": dt.timedelta(seconds=90)}]),
+        (serializers.ListField(child=serializers.IntegerField()), [["1", 2.5]]),
+    ],
+)
+def test_loosely_typed_values_come_out_as_drf_renders_them(field: Any, values: list[Any]) -> None:
+    assert_identical(*_pair(field), [SimpleNamespace(x=value) for value in values])
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        (serializers.CharField(read_only=True), {}),
+        (serializers.CharField(default="d"), {"x": "d"}),
+        (serializers.CharField(allow_null=True), {"x": None}),
+    ],
+)
+def test_a_missing_attribute_is_left_to_drf(field: Any, expected: dict[str, Any]) -> None:
+    assert assert_identical(*_pair(field), [SimpleNamespace()]) == [expected]
+
+
+def test_a_missing_required_attribute_raises_the_drf_error() -> None:
+    with pytest.raises(AttributeError, match="attempting to get a value for field `x`"):
+        _ = _pair(serializers.CharField())[0](SimpleNamespace()).data
+
+
+def test_a_relation_without_an_id_column_is_not_reported_as_null() -> None:
+    """The reverse side of a one-to-one has no ``<name>_id``."""
+    row = SimpleNamespace(x=SimpleNamespace(pk=4))
+    assert assert_identical(*_pair(serializers.PrimaryKeyRelatedField(read_only=True)), [row]) == [{"x": 4}]
+
+
+def test_a_list_serializer_named_in_meta_wins_as_in_drf() -> None:
+    class Bulk(serializers.ListSerializer):
+        pass
+
+    meta = type("Meta", (), {"list_serializer_class": Bulk})
+    assert isinstance(type("Custom", (SharedSourceSerializer,), {"Meta": meta})([], many=True), Bulk)
