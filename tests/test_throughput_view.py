@@ -56,6 +56,10 @@ def test_tenants_see_only_their_own_workers() -> None:
     assert [entry["worker"] for entry in body["workers"]] == ["b"]
 
 
+def test_a_negative_organization_is_a_tenant_not_the_platform() -> None:
+    assert _get({"minutes": 1}, envoy={"organization": -1}).data["workers"] == []
+
+
 def test_the_worker_filter() -> None:
     assert [entry["worker"] for entry in _get({"worker": "a"}).data["workers"]] == ["a"]
 

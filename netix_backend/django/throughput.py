@@ -125,7 +125,7 @@ class WorkerThroughputBaseView(APIView):
         workers = self.reader.list_workers()
         if worker_filter is not None:
             workers = {name: meta for name, meta in workers.items() if name == worker_filter}
-        if organization_id > 0:
+        if organization_id != 0:
             workers = {name: meta for name, meta in workers.items() if meta.get("organization_id") == organization_id}
 
         serializer = self.response_serializer(
