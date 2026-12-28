@@ -23,7 +23,7 @@ from netix_backend.env import (
 IMPORT_GUARD = (
     "import sys; "
     "import netix_backend.env, netix_backend.http, netix_backend.cloning, "
-    "netix_backend.database, netix_backend.django.database; "
+    "netix_backend.database, netix_backend.django.database, netix_backend.throughput; "
     "assert netix_backend.django.database.postgres_database is netix_backend.database.postgres_database; "
     "assert netix_backend.cloning.org_key('a', 1) == 'nc1_a'; "
     "assert not [m for m in sys.modules if m.split('.')[0] == 'django'], sorted(sys.modules)"
