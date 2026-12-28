@@ -39,6 +39,7 @@ dependencies = [
 [project.optional-dependencies]
 spectacular = ["drf-spectacular>=0.27.2"]
 async = ["adrf>=0.1.9"]
+pydantic = ["pydantic>=2.12.5,<3"]
 # drf-spectacular belongs here too: the export core ships the binary response schema unconditionally.
 excel = ["openpyxl>=3.1.5,<4", "drf-excel>=2.5.3,<3", "drf-spectacular>=0.27.2"]
 otel = [
@@ -76,6 +77,7 @@ dev = [
     "pylint>=4.0.9",
     "drf-spectacular>=0.27.2",
     "adrf>=0.1.9",
+    "pydantic>=2.12.5,<3",
     "openpyxl>=3.1.5,<4",
     "drf-excel>=2.5.3,<3",
     "django-redis>=7.0.0,<8",
