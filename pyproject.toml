@@ -12,7 +12,7 @@ packages = ["netix_backend", "prospector_profile_netix"]
 
 [project]
 name = "netix-backend"
-version = "4.1.0"
+version = "4.1.1"
 description = "Shared Django/DRF base layer for NETIX backend services: soft-delete models, scoped viewsets, error envelope, HTTP retry transports, and env parsing."
 readme = "README.md"
 requires-python = ">=3.14,<4.0"
@@ -97,6 +97,7 @@ dev = [
     "opentelemetry-instrumentation-httpx>=0.67b1",
     # Concrete source for the bare envoy-pyauth requirement, dev-resolution only; never reaches consumers.
     "envoy-pyauth @ git+https://github.com/NETIX-AI-OSS/envoy-pyauth.git@v4.0.0",
+    "pytest-xdist>=3.9.0",
 ]
 
 [tool.ruff]
@@ -126,7 +127,8 @@ django_settings_module = "netix_backend.mypy_settings"
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "tests.settings"
 asyncio_mode = "auto"
-addopts = "--cov=netix_backend --cov-branch --cov-report=term-missing --cov-fail-under=100"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-n auto --dist=loadscope --cov=netix_backend --cov-branch --cov-report=term-missing --cov-fail-under=100"
 
 [tool.coverage.run]
 omit = ["netix_backend/mypy_settings.py"]

@@ -21,10 +21,12 @@ from netix_backend.asgi.timeout import (
 )
 from netix_backend.asgi.types import ASGIApp, Message, Receive, Scope, Send
 
-SLOW_VIEW_SECONDS = 1.0
+SLOW_VIEW_SECONDS = 0.25
 ALLOWED_ORIGIN = b"https://cafm.netixai.dev"
 UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 Headers = Sequence[tuple[bytes, bytes]]
+_CONTRACT_TIMEOUT = 0.02
+_CONTRACT_DELAY = 0.06
 
 
 # What the server saw for one request.
@@ -179,31 +181,48 @@ class RequestTimeoutContract:
         return asyncio.run(scenario())
 
     def test_safe_methods_over_the_ceiling_return_504(self) -> None:
-        for method in self.safe_methods:
-            assert self.run_request(method, delay=1, timeout=0.05).status == 504
+        async def scenario() -> list[Reply]:
+            async def one(method: str) -> Reply:
+                finished = asyncio.Event()
+                return await drive(self.build(slow_app(0.2, finished), timeout=_CONTRACT_TIMEOUT), method, finished)
+
+            return list(await asyncio.gather(*(one(method) for method in self.safe_methods)))
+
+        assert [reply.status for reply in asyncio.run(scenario())] == [504] * len(self.safe_methods)
 
     def test_timed_out_request_is_abandoned_not_cancelled(self) -> None:
         """Cancelling would tear down ThreadSensitiveContext on the event loop, freezing every request."""
 
-        async def scenario(method: str) -> None:
-            finished = asyncio.Event()
-            reply = await drive(self.build(slow_app(0.2, finished), timeout=0.05), method, finished)
-            assert reply.status == 504
-            # The abandoned request must still run to completion after the 504 went out.
-            await asyncio.wait_for(reply.finished.wait(), timeout=5)
+        async def scenario() -> None:
+            async def one(method: str) -> None:
+                finished = asyncio.Event()
+                app = self.build(slow_app(_CONTRACT_DELAY, finished), timeout=_CONTRACT_TIMEOUT)
+                reply = await drive(app, method, finished)
+                assert reply.status == 504
+                # The abandoned request must still run to completion after the 504 went out.
+                await asyncio.wait_for(reply.finished.wait(), timeout=5)
 
-        for method in self.safe_methods:
-            asyncio.run(scenario(method))
+            await asyncio.gather(*(one(method) for method in self.safe_methods))
+
+        asyncio.run(scenario())
 
     def test_unsafe_methods_are_never_cut_short(self) -> None:
         """A 504 is retryable; unsafe methods are bounded by statement_timeout at the database instead."""
-        for method in self.unsafe_methods:
-            reply = self.run_request(method, delay=0.2, timeout=0.05)
+
+        async def scenario() -> list[Reply]:
+            async def one(method: str) -> Reply:
+                finished = asyncio.Event()
+                app = self.build(slow_app(_CONTRACT_DELAY, finished), timeout=_CONTRACT_TIMEOUT)
+                return await drive(app, method, finished)
+
+            return list(await asyncio.gather(*(one(method) for method in self.unsafe_methods)))
+
+        for reply in asyncio.run(scenario()):
             assert reply.status == 200
             assert reply.finished.is_set() is True
 
     def test_safe_method_under_the_ceiling_passes_through(self) -> None:
-        reply = self.run_request("GET", delay=0, timeout=0.05)
+        reply = self.run_request("GET", delay=0, timeout=_CONTRACT_TIMEOUT)
         assert reply.status == 200
         assert reply.finished.is_set() is True
 
@@ -215,11 +234,11 @@ class RequestTimeoutContract:
 
             async def app(scope: Scope, receive: Receive, send: Send) -> None:
                 await send({"type": "http.response.start", "status": 200, "headers": []})
-                await asyncio.sleep(0.2)
+                await asyncio.sleep(_CONTRACT_DELAY)
                 await send({"type": "http.response.body", "body": b"ok"})
                 finished.set()
 
-            return await drive(self.build(app, timeout=0.05), "GET", finished)
+            return await drive(self.build(app, timeout=_CONTRACT_TIMEOUT), "GET", finished)
 
         reply = asyncio.run(scenario())
         assert reply.status == 200
@@ -250,7 +269,7 @@ class RequestTimeoutContract:
 
     def test_timeout_reply_uses_the_error_envelope(self) -> None:
         """A reply sent from here never reaches DRF, so it has to build the envelope itself."""
-        reply = self.run_request("GET", delay=0.2, timeout=0.05)
+        reply = self.run_request("GET", delay=_CONTRACT_DELAY, timeout=_CONTRACT_TIMEOUT)
         assert reply.headers[b"content-type"] == b"application/json"
         assert reply.headers[b"content-length"] == str(len(reply.body)).encode()
         assert json.loads(reply.body) == {"status_code": 504, "messages": self.timeout_message}
@@ -264,7 +283,9 @@ class RequestTimeoutContract:
             CORS_ALLOWED_ORIGINS=[self.allowed_origin.decode()],
             CORS_ALLOW_CREDENTIALS=True,
         ):
-            reply = self.run_request("GET", delay=0.2, headers=[(b"origin", self.allowed_origin)], timeout=0.05)
+            reply = self.run_request(
+                "GET", delay=_CONTRACT_DELAY, headers=[(b"origin", self.allowed_origin)], timeout=_CONTRACT_TIMEOUT
+            )
         assert reply.status == 504
         assert reply.headers[b"access-control-allow-origin"] == self.allowed_origin
         assert reply.headers[b"access-control-allow-credentials"] == b"true"
@@ -275,7 +296,10 @@ class RequestTimeoutContract:
 
         with override_settings(CORS_ALLOW_ALL_ORIGINS=False, CORS_ALLOWED_ORIGINS=[self.allowed_origin.decode()]):
             reply = self.run_request(
-                "GET", delay=0.2, headers=[(b"origin", b"https://elsewhere.example")], timeout=0.05
+                "GET",
+                delay=_CONTRACT_DELAY,
+                headers=[(b"origin", b"https://elsewhere.example")],
+                timeout=_CONTRACT_TIMEOUT,
             )
         assert b"access-control-allow-origin" not in reply.headers
 
@@ -283,12 +307,17 @@ class RequestTimeoutContract:
         from django.test import override_settings
 
         with override_settings(CORS_ALLOW_ALL_ORIGINS=True, CORS_ALLOW_CREDENTIALS=False):
-            reply = self.run_request("GET", delay=0.2, headers=[(b"origin", b"https://anywhere.example")], timeout=0.05)
+            reply = self.run_request(
+                "GET",
+                delay=_CONTRACT_DELAY,
+                headers=[(b"origin", b"https://anywhere.example")],
+                timeout=_CONTRACT_TIMEOUT,
+            )
         assert reply.headers[b"access-control-allow-origin"] == b"*"
         assert b"access-control-allow-credentials" not in reply.headers
 
     def test_request_without_an_origin_gets_no_cors_headers(self) -> None:
-        reply = self.run_request("GET", delay=0.2, timeout=0.05)
+        reply = self.run_request("GET", delay=_CONTRACT_DELAY, timeout=_CONTRACT_TIMEOUT)
         assert b"access-control-allow-origin" not in reply.headers
 
     def test_worker_sheds_once_the_abandoned_pool_is_full(self) -> None:
@@ -296,7 +325,7 @@ class RequestTimeoutContract:
 
         async def scenario() -> Reply:
             finished = asyncio.Event()
-            middleware = self.build(slow_app(2, finished), timeout=0.05, max_abandoned=1)
+            middleware = self.build(slow_app(0.2, finished), timeout=_CONTRACT_TIMEOUT, max_abandoned=1)
             assert (await drive(middleware, "GET", finished)).status == 504
             return await drive(middleware, "GET", finished)
 
@@ -310,14 +339,14 @@ class RequestTimeoutContract:
 
         async def scenario() -> Reply:
             finished = asyncio.Event()
-            middleware = self.build(slow_app(0, finished), timeout=0.05, max_abandoned=0)
+            middleware = self.build(slow_app(0, finished), timeout=_CONTRACT_TIMEOUT, max_abandoned=0)
             return await drive(middleware, self.never_shed_method, finished)
 
         assert asyncio.run(scenario()).status == 200
 
     def test_shedding_stops_once_the_abandoned_work_drains(self) -> None:
         """A pool that never releases would pin the worker at 503 for the rest of its life."""
-        delays = [0.2, 0.0]
+        delays = [_CONTRACT_DELAY, 0.0]
 
         async def scenario() -> Reply:
             finished = asyncio.Event()
@@ -328,7 +357,7 @@ class RequestTimeoutContract:
                 await send({"type": "http.response.body", "body": b"ok"})
                 finished.set()
 
-            middleware = self.build(app, timeout=0.05, max_abandoned=1)
+            middleware = self.build(app, timeout=_CONTRACT_TIMEOUT, max_abandoned=1)
             assert (await drive(middleware, "GET", finished)).status == 504
             await asyncio.wait_for(finished.wait(), timeout=5)
             # The done callback that releases the pool slot runs on the next loop pass.
@@ -356,15 +385,15 @@ class RequestTimeoutContract:
         async def heartbeat() -> None:
             last = time.monotonic()
             while True:
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.01)
                 now = time.monotonic()
                 gaps.append(now - last)
                 last = now
 
         beat = asyncio.create_task(heartbeat())
         cycle = ServerCycle()
-        await self.build(application, timeout=0.1)(django_scope("/slow/"), cycle.receive, cycle.send)
-        await asyncio.sleep(SLOW_VIEW_SECONDS + 0.3)
+        await self.build(application, timeout=0.03)(django_scope("/slow/"), cycle.receive, cycle.send)
+        await asyncio.sleep(SLOW_VIEW_SECONDS + 0.08)
         beat.cancel()
         return cycle.statuses, max(gaps)
 
