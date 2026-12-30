@@ -1,5 +1,19 @@
 # Changelog
 
+## v4.1.1: 2026-12-30
+
+Test helper only: runtime code, public names and dependency floors are unchanged.
+
+### Changed
+
+- **`asgi.testing.RequestTimeoutContract`** runs about four times faster: `SLOW_VIEW_SECONDS` is 0.25 s (was 1 s), the
+  other delays are shorter, and the per-method checks run together. The stalled event loop limit stays at half of
+  `SLOW_VIEW_SECONDS`, so it is now 0.125 s.
+
+### Consumer follow-ups
+
+- A subclass that overrides a contract method only to shorten its delays can drop the override.
+
 ## v4.1.0: 2026-12-28
 
 Additive: pieces that services have carried as their own copies. No existing name, default or dependency floor changes.
