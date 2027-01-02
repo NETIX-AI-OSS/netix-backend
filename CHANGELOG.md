@@ -1,5 +1,18 @@
 # Changelog
 
+## v4.1.2: 2027-01-02
+
+CI and release tooling only: runtime code, public names and dependency floors are unchanged.
+
+### Changed
+
+- CI runs the test suite on Python 3.14 and 3.15, and the release build runs on Python 3.15.
+- The release workflow uses `softprops/action-gh-release` v3.1.1.
+
+### Consumer follow-ups
+
+- None. Moving a pin from v4.1.1 changes no behavior.
+
 ## v4.1.1: 2026-12-30
 
 Test helper only: runtime code, public names and dependency floors are unchanged.
