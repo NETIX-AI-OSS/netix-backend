@@ -1,8 +1,9 @@
 # Changelog
 
-## v4.1.2: 2027-01-02
+## v4.1.3: 2027-01-02
 
-CI and release tooling only: runtime code, public names and dependency floors are unchanged.
+CI and release tooling only: runtime code, public names and dependency floors are unchanged. There is no v4.1.2
+release: its tag was pushed before the version changed, so nothing was published.
 
 ### Changed
 
