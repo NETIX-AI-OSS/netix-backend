@@ -44,5 +44,5 @@ constraint.
 - View, mixin and Excel viewset classes carry no docstring: it would be published as the API
   description of every consumer. Use a `#` comment; `tests/test_schema.py` checks this.
 - `BaseManager` does not hide soft-deleted rows, on purpose.
-- The ruff target stays `py313` although the package needs Python 3.14; see the comment in
+- The ruff target stays `py313` although the package needs Python 3.15; see the comment in
   `pyproject.toml`.
