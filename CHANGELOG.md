@@ -2,17 +2,18 @@
 
 ## v4.1.3: 2027-01-02
 
-CI and release tooling only: runtime code, public names and dependency floors are unchanged. There is no v4.1.2
+This version needs Python 3.15. Runtime code, public names and dependency floors are unchanged. There is no v4.1.2
 release: its tag was pushed before the version changed, so nothing was published.
 
 ### Changed
 
-- CI runs the test suite on Python 3.14 and 3.15, and the release build runs on Python 3.15.
-- The release workflow uses `softprops/action-gh-release` v3.1.1.
+- **The minimum supported Python is 3.15** (was 3.14), and CI tests only that version.
+- The release build runs on Python 3.15, and the release workflow uses `softprops/action-gh-release` v3.1.1.
 
 ### Consumer follow-ups
 
-- None. Moving a pin from v4.1.1 changes no behavior.
+- Set `requires-python` to `>=3.15` before moving the pin: with a lower minimum, `uv lock` cannot resolve this version.
+- A service that still runs Python 3.14 stays on v4.1.1.
 
 ## v4.1.1: 2026-12-30
 
